@@ -667,8 +667,9 @@ public final class DataArtsService {
         try {
             return client.send(jdkReq, HttpResponse.BodyHandlers.ofString());
         } catch (IOException e) {
+            var reason = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             throw new IOException(
-                "Failed to communicate with DataArts endpoint: " + endpoint + " (" + e + ")", e
+                "Cannot reach DataArts endpoint %s (%s). Check `endpointOverride` or `region`, and that the worker can reach the host.".formatted(endpoint, reason), e
             );
         }
     }
