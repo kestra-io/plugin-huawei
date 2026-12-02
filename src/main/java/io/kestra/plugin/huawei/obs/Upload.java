@@ -21,8 +21,11 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.Map;
 
 @SuperBuilder
@@ -167,7 +170,16 @@ public class Upload extends AbstractObsObject implements RunnableTask<Upload.Out
                 meta.setObjectStorageClass(rStorageClass);
             }
 
-            try (InputStream in = runContext.storage().getFile(fileUri)) {
+            // Staged on disk and sent as a FileInputStream: the OBS SDK can only replay a file-backed body (by
+            // rewinding the channel). Any other stream is replayable only up to a small buffer, so a request
+            // that must be retried after a proxy 407 (plain HTTP, credentials sent after the challenge) fails
+            // with "UnRepeatable".
+            var tmp = runContext.workingDir().createTempFile();
+            try (var storageIn = runContext.storage().getFile(fileUri)) {
+                Files.copy(storageIn, tmp, StandardCopyOption.REPLACE_EXISTING);
+            }
+
+            try (InputStream in = new FileInputStream(tmp.toFile())) {
                 var req = new PutObjectRequest(rBucket, rKey, in);
                 req.setMetadata(meta);
                 var result = obs.putObject(req);

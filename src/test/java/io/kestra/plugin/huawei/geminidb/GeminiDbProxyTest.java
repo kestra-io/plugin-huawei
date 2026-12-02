@@ -2,6 +2,7 @@ package io.kestra.plugin.huawei.geminidb;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.utils.IdUtils;
 import io.kestra.plugin.huawei.TestProxy;
@@ -14,6 +15,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
@@ -68,10 +70,34 @@ class GeminiDbProxyTest extends AbstractGeminiDbTest {
                 .proxy(proxy.configuration(TestProxy.USERNAME, "wrong"))
                 .build();
 
-            assertThrows(Exception.class, () -> task.run(runContextFactory.of(Collections.emptyMap())));
+            var ex = assertThrows(Exception.class, () -> task.run(runContextFactory.of(Collections.emptyMap())));
 
             assertThat(proxy.accepted(), empty());
+            assertThat(ex.getMessage(), containsString("HTTP proxy localhost:" + proxy.port()));
+            assertThat(ex.getMessage(), containsString("407"));
+            assertThat(ex.getMessage(), not(containsString("wrong")));
         }
+    }
+
+    @Test
+    void getItem_withUnreachableProxy_namesTheProxy() throws Exception {
+        int deadPort;
+        try (var socket = new java.net.ServerSocket(0)) {
+            deadPort = socket.getLocalPort();
+        }
+        var proxy = ProxyConfiguration.builder()
+            .type(Property.ofValue(java.net.Proxy.Type.HTTP))
+            .address(Property.ofValue("localhost"))
+            .port(Property.ofValue(deadPort))
+            .build();
+        var task = applyGeminiDbConfig(GetItem.builder())
+            .key(Property.ofValue(Map.of("id", IdUtils.create())))
+            .proxy(proxy)
+            .build();
+
+        var ex = assertThrows(Exception.class, () -> task.run(runContextFactory.of(Collections.emptyMap())));
+
+        assertThat(ex.getMessage(), containsString("HTTP proxy localhost:" + deadPort));
     }
 
     // TLS verification fails after the tunnel is up (WireMock's self-signed certificate is not trusted),

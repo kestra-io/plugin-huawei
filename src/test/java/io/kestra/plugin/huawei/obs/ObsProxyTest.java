@@ -111,4 +111,36 @@ class ObsProxyTest {
             assertThat(wireMock.getAllServeEvents(), empty());
         }
     }
+
+    @Test
+    void upload_largeFile_throughAuthenticatedProxy_bodyIsReplayedAfter407() throws Exception {
+        var bytes = new byte[2 * 1024 * 1024];
+        new java.util.Random(7).nextBytes(bytes);
+        wireMock.stubFor(com.github.tomakehurst.wiremock.client.WireMock.put(urlPathEqualTo("/" + BUCKET + "/big.bin"))
+            .willReturn(aResponse().withStatus(200).withHeader("ETag", "\"abc\"")));
+
+        var runContext = runContextFactory.of(Collections.emptyMap());
+        var uri = runContext.storage().putFile(new java.io.ByteArrayInputStream(bytes), "big.bin");
+
+        try (var proxy = new TestProxy()) {
+            Upload.builder()
+                .accessKeyId(Property.ofValue("FAKEACCESSKEY0001"))
+                .secretAccessKey(Property.ofValue("fakeSecretKey0001fakeSecretKey001"))
+                .endpointOverride(Property.ofValue("http://localhost:" + wireMock.port()))
+                .pathStyleAccess(Property.ofValue(true))
+                .authType(Property.ofValue(AuthType.V2))
+                .bucket(Property.ofValue(BUCKET))
+                .from(Property.ofValue(uri.toString()))
+                .key(Property.ofValue("big.bin"))
+                .proxy(proxy.configuration())
+                .build()
+                .run(runContext);
+
+            assertThat(proxy.rejections(), hasSize(1));
+            assertThat(proxy.accepted(), hasItem(startsWith("PUT http://localhost:" + wireMock.port() + "/" + BUCKET + "/big.bin")));
+        }
+        var received = wireMock.findAll(com.github.tomakehurst.wiremock.client.WireMock.putRequestedFor(urlPathEqualTo("/" + BUCKET + "/big.bin")));
+        assertThat(received, hasSize(1));
+        assertThat(java.util.Arrays.equals(received.getFirst().getBody(), bytes), org.hamcrest.Matchers.is(true));
+    }
 }

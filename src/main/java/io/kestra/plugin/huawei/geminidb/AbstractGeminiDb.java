@@ -17,6 +17,11 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.core.interceptor.Context;
+import software.amazon.awssdk.core.interceptor.ExecutionAttributes;
+import software.amazon.awssdk.core.interceptor.ExecutionInterceptor;
+import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.http.apache.ApacheHttpClient;
 import software.amazon.awssdk.http.apache.ProxyConfiguration;
@@ -196,7 +201,34 @@ public abstract class AbstractGeminiDb extends AbstractConnection {
             .credentialsProvider(StaticCredentialsProvider.create(credentials))
             .region(Region.of(rRegion))
             .httpClientBuilder(httpClientBuilder(config.proxy()))
+            .overrideConfiguration(o -> {
+                if (config.proxy() != null) {
+                    o.addExecutionInterceptor(new ProxyErrorInterceptor(config.proxy()));
+                }
+            })
             .build();
+    }
+
+    // Names the proxy (never its password) in the two failures a proxy adds: wrong credentials (HTTP 407, which
+    // the SDK otherwise reports as a bare service error) and an unreachable proxy or broken tunnel.
+    private record ProxyErrorInterceptor(HuaweiProxy proxy) implements ExecutionInterceptor {
+        @Override
+        public Throwable modifyException(final Context.FailedExecution context, final ExecutionAttributes executionAttributes) {
+            var failure = context.exception();
+            if (failure instanceof AwsServiceException service && service.statusCode() == 407) {
+                // the SDK requires the returned exception to keep the original service exception type
+                return service.toBuilder()
+                    .message("HTTP proxy " + proxy.address() + " rejected the proxy credentials (HTTP 407) — " +
+                        "check proxy.username and proxy.password")
+                    .build();
+            }
+            if (failure instanceof SdkClientException) {
+                return SdkClientException.create(
+                    "Request failed through HTTP proxy " + proxy.address() + " — check that the proxy is " +
+                        "reachable and `proxy.address`/`proxy.port` are correct: " + failure.getMessage(), failure);
+            }
+            return failure;
+        }
     }
 
     // The Apache transport is pinned explicitly (rather than discovered through the SPI) because it
