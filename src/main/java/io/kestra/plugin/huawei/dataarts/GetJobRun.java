@@ -136,7 +136,7 @@ public class GetJobRun extends AbstractDataArts implements RunnableTask<GetJobRu
         var config = huaweiClientConfig(runContext);
 
         JobRun run;
-        try (var client = DataArtsService.newHttpClient()) {
+        try (var client = DataArtsService.newHttpClient(config.proxy())) {
             if (rInstanceId != null) {
                 runContext.logger().debug("Fetching instance {} for job '{}'", rInstanceId, rJobName);
                 run = DataArtsService.getInstance(client, config, rEndpoint, rProjectId, rWorkspaceId, rJobName, rInstanceId);

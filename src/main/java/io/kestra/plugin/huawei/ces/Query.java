@@ -66,6 +66,32 @@ import java.util.List;
                     period: FIVE_MINUTES
                     window: PT1H
                 """
+        ),
+        @Example(
+            title = "Query CES through an authenticated HTTP proxy.",
+            full = true,
+            code = """
+                id: ces_query_proxy
+                namespace: company.team
+
+                tasks:
+                  - id: query
+                    type: io.kestra.plugin.huawei.ces.Query
+                    accessKeyId: "{{ secret('HUAWEI_AK') }}"
+                    secretAccessKey: "{{ secret('HUAWEI_SK') }}"
+                    region: eu-west-101
+                    namespace: SYS.ECS
+                    metricName: cpu_util
+                    dimensions:
+                      - name: instance_id
+                        value: "abc123def456"
+                    proxy:
+                      type: HTTP
+                      address: proxy.example.com
+                      port: 3128
+                      username: "{{ secret('PROXY_USER') }}"
+                      password: "{{ secret('PROXY_PASSWORD') }}"
+                """
         )
     }
 )

@@ -30,3 +30,21 @@ OBS tasks can obtain short-lived credentials automatically through the `temporar
 All tasks require a `region` (for example `eu-west-101`). Endpoints are derived from the region unless an explicit endpoint override is set.
 
 **Exception: GeminiDB.** GeminiDB for NoSQL routes by a mandatory, per-instance `endpoint` connection address instead — there is no region-derived host. Its `region` is used only for AWS SigV4 request signing and has no effect on routing; see the [GeminiDB plugin doc](io.kestra.plugin.huawei.geminidb.md) for details.
+
+## Running behind an authenticated HTTP proxy
+
+Every task and trigger accepts an optional `proxy` block (connection group) with `type`, `address`, `port`, `username` and `password`:
+
+```yaml
+proxy:
+  type: HTTP
+  address: proxy.example.com
+  port: 3128
+  username: "{{ secret('PROXY_USER') }}"
+  password: "{{ secret('PROXY_PASSWORD') }}"
+```
+
+- Only **HTTP** proxies are supported. When `address` is set, `type` must be `HTTP`: the default `DIRECT` and `SOCKS` are rejected. `port` is required, and `username`/`password` must be set together. Leaving `address` empty means no proxy.
+- The proxy covers the Huawei SDK services, OBS, GeminiDB and DataArts, plus the inline `temporaryCredentials` exchange and `GetTemporaryCredentials`. There is no non-proxy hosts list: an explicit `proxy` always applies, even to an `endpointOverride`.
+- **Not proxied:** DMS Kafka ignores the property (raw TCP). DMS RocketMQ and `KooCLI` only use it for the JVM-side `temporaryCredentials` exchange; their broker traffic and the `hcloud` binary do not go through it.
+- The Huawei SDK services answer the proxy's `407` challenge only on HTTPS tunnels, which is how every Huawei Cloud endpoint is reached. An `http://` `endpointOverride` behind a proxy that requires authentication fails with HTTP 407 for those services (OBS, GeminiDB and DataArts are not affected).

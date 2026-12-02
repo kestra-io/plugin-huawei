@@ -1,0 +1,100 @@
+package io.kestra.plugin.huawei.geminidb;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import io.kestra.core.models.property.Property;
+import io.kestra.core.utils.IdUtils;
+import io.kestra.plugin.huawei.TestProxy;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+
+import java.util.Collections;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+/** Runs against DynamoDB Local like the rest of the GeminiDB suite; the proxy sits in front of it. */
+@Timeout(value = 60, unit = TimeUnit.SECONDS)
+class GeminiDbProxyTest extends AbstractGeminiDbTest {
+
+    @Test
+    void getItem_throughAuthenticatedProxy_succeeds() throws Exception {
+        var id = IdUtils.create();
+        rawClient.putItem(builder -> builder
+            .tableName(testTableName)
+            .item(Map.of("id", AttributeValue.fromS(id), "firstname", AttributeValue.fromS("Jane"))));
+
+        try (var proxy = new TestProxy()) {
+            var task = applyGeminiDbConfig(GetItem.builder())
+                .key(Property.ofValue(Map.of("id", id)))
+                .proxy(proxy.configuration())
+                .build();
+
+            var output = task.run(runContextFactory.of(Collections.emptyMap()));
+
+            assertThat(output.getRow().get("firstname"), equalTo("Jane"));
+            assertThat(proxy.accepted(), hasItem(startsWith("POST " + TEST_ENDPOINT)));
+            // The first request is answered 407 and replayed with credentials.
+            assertThat(proxy.rejections().isEmpty(), equalTo(false));
+        }
+    }
+
+    @Test
+    void getItem_withoutProxy_doesNotUseOne() throws Exception {
+        try (var proxy = new TestProxy()) {
+            var task = applyGeminiDbConfig(GetItem.builder())
+                .key(Property.ofValue(Map.of("id", IdUtils.create())))
+                .build();
+
+            task.run(runContextFactory.of(Collections.emptyMap()));
+
+            assertThat(proxy.accepted(), empty());
+        }
+    }
+
+    @Test
+    void getItem_withWrongProxyCredentials_failsWithoutReachingTheInstance() throws Exception {
+        try (var proxy = new TestProxy()) {
+            var task = applyGeminiDbConfig(GetItem.builder())
+                .key(Property.ofValue(Map.of("id", IdUtils.create())))
+                .proxy(proxy.configuration(TestProxy.USERNAME, "wrong"))
+                .build();
+
+            assertThrows(Exception.class, () -> task.run(runContextFactory.of(Collections.emptyMap())));
+
+            assertThat(proxy.accepted(), empty());
+        }
+    }
+
+    // TLS verification fails after the tunnel is up (WireMock's self-signed certificate is not trusted),
+    // so the assertion stops at the CONNECT: Apache must have answered the 407 on the tunnel itself,
+    // which HttpURLConnection never does.
+    @Test
+    void httpsEndpoint_connectIsAuthenticated() throws Exception {
+        var origin = new WireMockServer(WireMockConfiguration.wireMockConfig().dynamicPort().dynamicHttpsPort());
+        origin.start();
+        try (var proxy = new TestProxy()) {
+            var task = applyGeminiDbConfig(GetItem.builder())
+                .endpoint(Property.ofValue("https://localhost:" + origin.httpsPort()))
+                .key(Property.ofValue(Map.of("id", IdUtils.create())))
+                .proxy(proxy.configuration())
+                .build();
+
+            var ex = assertThrows(Exception.class, () -> task.run(runContextFactory.of(Collections.emptyMap())));
+
+            assertThat(proxy.accepted(), hasItem("CONNECT localhost:" + origin.httpsPort()));
+            assertThat(proxy.rejections(), hasItem(startsWith("CONNECT localhost:" + origin.httpsPort())));
+            assertThat(String.valueOf(ex.getMessage()), not(startsWith("407")));
+        } finally {
+            origin.stop();
+        }
+    }
+}

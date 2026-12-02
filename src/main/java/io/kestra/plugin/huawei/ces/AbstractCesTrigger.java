@@ -1,5 +1,6 @@
 package io.kestra.plugin.huawei.ces;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.triggers.AbstractTrigger;
 import io.kestra.plugin.huawei.TemporaryCredentialsConfig;
@@ -19,7 +20,7 @@ import lombok.experimental.SuperBuilder;
  * supplied by {@link CesConnectionInterface}, just as for tasks.
  */
 @SuperBuilder
-@ToString(exclude = {"accessKeyId", "secretAccessKey", "securityToken", "temporaryCredentials"})
+@ToString(exclude = {"accessKeyId", "secretAccessKey", "securityToken", "temporaryCredentials", "proxy"})
 @EqualsAndHashCode
 @Getter
 @NoArgsConstructor
@@ -32,6 +33,8 @@ public abstract class AbstractCesTrigger extends AbstractTrigger implements CesC
     protected Property<String> domainId;
     protected Property<String> region;
     protected Property<TemporaryCredentialsConfig> temporaryCredentials;
+
+    protected ProxyConfiguration proxy;
     protected Property<String> endpointOverride;
     protected Property<String> endpointSuffix;
 }

@@ -58,6 +58,30 @@ import java.util.Map;
                     key: "uploads/data.csv"
                     contentType: "text/csv"
                 """
+        ),
+        @Example(
+            title = "Upload a file to OBS through an authenticated HTTP proxy.",
+            full = true,
+            code = """
+                id: obs_upload_proxy
+                namespace: company.team
+
+                tasks:
+                  - id: upload
+                    type: io.kestra.plugin.huawei.obs.Upload
+                    accessKeyId: "{{ secret('HUAWEI_AK') }}"
+                    secretAccessKey: "{{ secret('HUAWEI_SK') }}"
+                    region: "eu-west-101"
+                    bucket: "my-bucket"
+                    from: "{{ inputs.file }}"
+                    key: "uploads/data.csv"
+                    proxy:
+                      type: HTTP
+                      address: proxy.example.com
+                      port: 3128
+                      username: "{{ secret('PROXY_USER') }}"
+                      password: "{{ secret('PROXY_PASSWORD') }}"
+                """
         )
     },
     metrics = {

@@ -1,0 +1,204 @@
+package io.kestra.plugin.huawei.dataarts;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.WireMock;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
+import io.kestra.core.junit.annotations.KestraTest;
+import io.kestra.core.models.property.Property;
+import io.kestra.core.runners.RunContextFactory;
+import io.kestra.plugin.huawei.TestProxy;
+import jakarta.inject.Inject;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.Timeout;
+
+import java.io.IOException;
+import java.net.Proxy;
+import java.time.Duration;
+import java.util.Collections;
+import java.util.concurrent.TimeUnit;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+/**
+ * Proxy behaviour of the OkHttp transport. The routes/signing/encoding rules themselves are covered by
+ * {@link DataArtsTasksTest}, which runs on the same transport.
+ */
+@KestraTest
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@Timeout(value = 60, unit = TimeUnit.SECONDS)
+class DataArtsProxyTest {
+
+    private static final String PROJECT_ID = "test-project-123";
+    private static final String RUN_NAME = "kestra_proxy_run_0001";
+    private static final String SUPPLEMENT_PATH = "/v2/" + PROJECT_ID + "/factory/supplement-data";
+
+    private WireMockServer wireMock;
+
+    @Inject
+    RunContextFactory runContextFactory;
+
+    @BeforeAll
+    void startWireMock() {
+        wireMock = new WireMockServer(WireMockConfiguration.wireMockConfig().dynamicPort().dynamicHttpsPort());
+        wireMock.start();
+    }
+
+    @BeforeEach
+    void resetStubs() {
+        wireMock.resetAll();
+        wireMock.stubFor(post(urlPathEqualTo(SUPPLEMENT_PATH)).willReturn(aResponse().withStatus(204)));
+        wireMock.stubFor(get(urlPathEqualTo(SUPPLEMENT_PATH))
+            .withQueryParam("name", WireMock.equalTo(RUN_NAME))
+            .willReturn(aResponse()
+                .withStatus(200)
+                .withHeader("Content-Type", "application/json")
+                .withBody("""
+                    {"total": 1, "rows": [{"name": "%s", "status": "SUCCESS", "job_list": ["job"]}]}
+                    """.formatted(RUN_NAME))));
+        wireMock.stubFor(post(urlPathEqualTo(SUPPLEMENT_PATH + "/" + RUN_NAME + "/stop"))
+            .willReturn(aResponse().withStatus(204)));
+    }
+
+    @AfterAll
+    void stopWireMock() {
+        wireMock.stop();
+    }
+
+    private StartJobRun.StartJobRunBuilder<?, ?> start(String endpoint, ProxyConfiguration proxy) {
+        return StartJobRun.builder()
+            .accessKeyId(Property.ofValue("FAKEACCESSKEY0001"))
+            .secretAccessKey(Property.ofValue("fakeSecretKey0001fakeSecretKey001"))
+            .projectId(Property.ofValue(PROJECT_ID))
+            .endpointOverride(Property.ofValue(endpoint))
+            .jobName(Property.ofValue("my_etl_job"))
+            .runName(Property.ofValue(RUN_NAME))
+            .maxDuration(Property.ofValue(Duration.ofSeconds(20)))
+            .interval(Property.ofValue(Duration.ofMillis(50)))
+            .proxy(proxy);
+    }
+
+    @Test
+    void startJobRun_throughAuthenticatedProxy_signsAndSendsEverything() throws Exception {
+        try (var proxy = new TestProxy()) {
+            var output = start("http://localhost:" + wireMock.port(), proxy.configuration()).build()
+                .run(runContextFactory.of(Collections.emptyMap()));
+
+            assertThat(output.getRunName(), equalTo(RUN_NAME));
+            assertThat(proxy.accepted(), hasItem(startsWith("POST http://localhost:" + wireMock.port() + SUPPLEMENT_PATH)));
+            assertThat(proxy.accepted(), hasItem(startsWith("GET http://localhost:" + wireMock.port() + SUPPLEMENT_PATH + "?")));
+            // The signing/Content-Type rules survive the transport change through the proxy.
+            wireMock.verify(postRequestedFor(urlPathEqualTo(SUPPLEMENT_PATH))
+                .withHeader("Content-Type", WireMock.equalTo("application/json"))
+                .withHeader("Authorization", WireMock.containing("SDK-HMAC-SHA256 Access=FAKEACCESSKEY0001"))
+                .withoutHeader("Proxy-Authorization"));
+        }
+    }
+
+    @Test
+    void stopJobRun_throughAuthenticatedProxy_succeeds() throws Exception {
+        try (var proxy = new TestProxy()) {
+            var output = StopJobRun.builder()
+                .accessKeyId(Property.ofValue("FAKEACCESSKEY0001"))
+                .secretAccessKey(Property.ofValue("fakeSecretKey0001fakeSecretKey001"))
+                .projectId(Property.ofValue(PROJECT_ID))
+                .endpointOverride(Property.ofValue("http://localhost:" + wireMock.port()))
+                .runName(Property.ofValue(RUN_NAME))
+                .wait(Property.ofValue(false))
+                .proxy(proxy.configuration())
+                .build()
+                .run(runContextFactory.of(Collections.emptyMap()));
+
+            assertThat(output.getRunName(), equalTo(RUN_NAME));
+            assertThat(proxy.accepted(), hasItem(startsWith("POST http://localhost:" + wireMock.port() + SUPPLEMENT_PATH + "/" + RUN_NAME + "/stop")));
+        }
+    }
+
+    @Test
+    void startJobRun_withoutProxy_doesNotUseOne() throws Exception {
+        try (var proxy = new TestProxy()) {
+            start("http://localhost:" + wireMock.port(), null).build()
+                .run(runContextFactory.of(Collections.emptyMap()));
+
+            assertThat(proxy.accepted(), empty());
+            assertThat(proxy.rejections(), empty());
+        }
+    }
+
+    @Test
+    void wrongProxyCredentials_failFastNamingTheProxyAndNotThePassword() throws Exception {
+        try (var proxy = new TestProxy()) {
+            var task = start("http://localhost:" + wireMock.port(), proxy.configuration(TestProxy.USERNAME, "wrong-pass-9999")).build();
+
+            var ex = assertThrows(IllegalStateException.class, () -> task.run(runContextFactory.of(Collections.emptyMap())));
+
+            assertThat(ex.getMessage(), containsString("localhost:" + proxy.port()));
+            assertThat(ex.getMessage(), containsString("407"));
+            assertThat(ex.getMessage(), not(containsString("wrong-pass-9999")));
+            assertThat(proxy.accepted(), empty());
+            assertThat(wireMock.getAllServeEvents(), empty());
+        }
+    }
+
+    @Test
+    void credentialsWithSpecialAndNonAsciiCharacters_areSentAsUtf8Basic() throws Exception {
+        var password = "p@ss:wörd/ü";
+        try (var proxy = new TestProxy("us:er", password)) {
+            var output = start("http://localhost:" + wireMock.port(), proxy.configuration("us:er", password)).build()
+                .run(runContextFactory.of(Collections.emptyMap()));
+
+            assertThat(output.getRunName(), equalTo(RUN_NAME));
+            assertThat(proxy.accepted().isEmpty(), equalTo(false));
+        }
+    }
+
+    @Test
+    void unreachableProxy_errorNamesTheProxyAddress() throws Exception {
+        int deadPort;
+        try (var socket = new java.net.ServerSocket(0)) {
+            deadPort = socket.getLocalPort();
+        }
+        var proxy = ProxyConfiguration.builder()
+            .type(Property.ofValue(Proxy.Type.HTTP))
+            .address(Property.ofValue("localhost"))
+            .port(Property.ofValue(deadPort))
+            .build();
+        var task = start("http://localhost:" + wireMock.port(), proxy).build();
+
+        var ex = assertThrows(IOException.class, () -> task.run(runContextFactory.of(Collections.emptyMap())));
+
+        assertThat(ex.getMessage(), containsString("through HTTP proxy localhost:" + deadPort));
+    }
+
+    // TLS verification fails once the tunnel is up (WireMock's self-signed certificate is not trusted), so the
+    // assertion stops at the CONNECT, which OkHttp authenticates preemptively.
+    @Test
+    void httpsEndpoint_connectIsAuthenticated() throws Exception {
+        try (var proxy = new TestProxy()) {
+            var endpoint = "https://localhost:" + wireMock.httpsPort();
+            var task = start(endpoint, proxy.configuration()).build();
+
+            var ex = assertThrows(IOException.class, () -> task.run(runContextFactory.of(Collections.emptyMap())));
+
+            assertThat(proxy.accepted(), hasItem("CONNECT localhost:" + wireMock.httpsPort()));
+            assertThat(ex.getMessage(), containsString("through HTTP proxy localhost:" + proxy.port()));
+            assertThat(ex.getMessage(), not(containsString("407")));
+        }
+    }
+}

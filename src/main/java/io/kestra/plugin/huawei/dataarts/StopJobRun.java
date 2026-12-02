@@ -129,7 +129,7 @@ public class StopJobRun extends AbstractDataArts implements RunnableTask<StopJob
 
         runContext.logger().info("Stopping DataArts Factory supplement-data run '{}'", rRunName);
 
-        try (var client = DataArtsService.newHttpClient()) {
+        try (var client = DataArtsService.newHttpClient(config.proxy())) {
             DataArtsService.stopSupplementData(client, runContext, config, rEndpoint, rProjectId, rWorkspaceId, rRunName);
 
             if (!rWait) {

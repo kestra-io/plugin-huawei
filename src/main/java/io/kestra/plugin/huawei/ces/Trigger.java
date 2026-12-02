@@ -202,6 +202,7 @@ public class Trigger extends AbstractCesTrigger
             .domainId(domainId)
             .region(region)
             .temporaryCredentials(temporaryCredentials)
+            .proxy(proxy)
             .endpointOverride(endpointOverride)
             .endpointSuffix(endpointSuffix)
             .namespace(namespace)

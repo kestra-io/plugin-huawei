@@ -7,6 +7,7 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.huawei.AbstractConnection;
+import io.kestra.plugin.huawei.ConnectionUtils;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -54,7 +55,8 @@ public abstract class AbstractFunctionGraph extends AbstractConnection implement
         var rSuffix = runContext.render(endpointSuffix).as(String.class).orElse(null);
 
         var creds = buildCredentials(config);
-        var builder = FunctionGraphClient.newBuilder().withCredential(creds);
+        var builder = FunctionGraphClient.newBuilder().withCredential(creds)
+            .withHttpConfig(ConnectionUtils.httpConfig(config.proxy()));
 
         if (rOverride != null && !rOverride.isBlank()) {
             builder.withEndpoint(FunctionGraphUtils.stripTrailingSlash(rOverride.trim()));

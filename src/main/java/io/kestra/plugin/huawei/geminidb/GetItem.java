@@ -53,6 +53,30 @@ import java.util.Map;
                     key:
                       id: "1"
                 """
+        ),
+        @Example(
+            title = "Get an item through an authenticated HTTP proxy.",
+            full = true,
+            code = """
+                id: geminidb_get_item_proxy
+                namespace: company.team
+
+                tasks:
+                  - id: get_item
+                    type: io.kestra.plugin.huawei.geminidb.GetItem
+                    accessKeyId: rwuser
+                    secretAccessKey: "{{ secret('GEMINIDB_ADMIN_PASSWORD') }}"
+                    endpoint: "http://192.168.0.10:8000"
+                    tableName: persons
+                    key:
+                      id: "1"
+                    proxy:
+                      type: HTTP
+                      address: proxy.example.com
+                      port: 3128
+                      username: "{{ secret('PROXY_USER') }}"
+                      password: "{{ secret('PROXY_PASSWORD') }}"
+                """
         )
     }
 )

@@ -6,6 +6,7 @@ import com.huaweicloud.sdk.swr.v2.region.SwrRegion;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.huawei.AbstractConnection;
+import io.kestra.plugin.huawei.ConnectionUtils;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -33,7 +34,8 @@ public abstract class AbstractSwr extends AbstractConnection implements SwrConne
         var rSuffix = runContext.render(endpointSuffix).as(String.class).orElse(null);
 
         var creds = buildCredentials(config);
-        var builder = SwrClient.newBuilder().withCredential(creds);
+        var builder = SwrClient.newBuilder().withCredential(creds)
+            .withHttpConfig(ConnectionUtils.httpConfig(config.proxy()));
 
         if (rOverride != null && !rOverride.isBlank()) {
             builder.withEndpoint(SwrUtils.stripTrailingSlash(rOverride.trim()));

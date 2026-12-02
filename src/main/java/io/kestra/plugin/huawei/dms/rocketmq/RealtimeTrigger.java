@@ -1,5 +1,6 @@
 package io.kestra.plugin.huawei.dms.rocketmq;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -39,7 +40,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 @SuperBuilder
-@ToString(exclude = {"accessKeyId", "secretAccessKey", "securityToken", "temporaryCredentials"})
+@ToString(exclude = {"accessKeyId", "secretAccessKey", "securityToken", "temporaryCredentials", "proxy"})
 @EqualsAndHashCode
 @Getter
 @NoArgsConstructor
@@ -200,6 +201,8 @@ public class RealtimeTrigger extends AbstractTrigger
     )
     @PluginProperty(group = "connection")
     private Property<TemporaryCredentialsConfig> temporaryCredentials;
+
+    private ProxyConfiguration proxy;
 
     @Builder.Default
     @Getter(AccessLevel.NONE)

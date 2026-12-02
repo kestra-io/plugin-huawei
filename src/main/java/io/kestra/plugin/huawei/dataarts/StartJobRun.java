@@ -18,7 +18,6 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
-import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -148,6 +147,30 @@ import java.util.regex.Pattern;
                     parallel: 4
                     stopWhenFail: false
                     wait: false
+                """
+        ),
+        @Example(
+            title = "Run a DataArts Factory job through an authenticated HTTP proxy.",
+            full = true,
+            code = """
+                id: dataarts_start_job_proxy
+                namespace: company.team
+
+                tasks:
+                  - id: start_job
+                    type: io.kestra.plugin.huawei.dataarts.StartJobRun
+                    accessKeyId: "{{ secret('HUAWEI_AK') }}"
+                    secretAccessKey: "{{ secret('HUAWEI_SK') }}"
+                    region: eu-west-101
+                    projectId: "{{ secret('HUAWEI_PROJECT_ID') }}"
+                    workspaceId: "{{ secret('HUAWEI_WORKSPACE_ID') }}"
+                    jobName: my_etl_job
+                    proxy:
+                      type: HTTP
+                      address: proxy.example.com
+                      port: 3128
+                      username: "{{ secret('PROXY_USER') }}"
+                      password: "{{ secret('PROXY_PASSWORD') }}"
                 """
         )
     }
@@ -383,7 +406,7 @@ public class StartJobRun extends AbstractDataArts implements RunnableTask<StartJ
             "Starting DataArts Factory job '{}' as supplement-data run '{}' over {} → {} (run window {})",
             rJobName, rRunName, rStartDate, rEndDate, rRunTimeWindow);
 
-        try (var client = DataArtsService.newHttpClient()) {
+        try (var client = DataArtsService.newHttpClient(config.proxy())) {
             DataArtsService.createSupplementData(
                 client, runContext, config, rEndpoint, rProjectId, rWorkspaceId,
                 rRunName, rJobName, rStartDate, rEndDate, rParallel, rDayGranularity, rStopWhenFail,
@@ -454,7 +477,7 @@ public class StartJobRun extends AbstractDataArts implements RunnableTask<StartJ
      * A missing row is therefore retried rather than treated as an error.
      */
     private SupplementDataRun awaitVisible(
-        HttpClient client,
+        DataArtsHttpClient client,
         RunContext runContext,
         AbstractConnection.HuaweiClientConfig config,
         String endpoint, String projectId, String workspaceId,
@@ -543,7 +566,7 @@ public class StartJobRun extends AbstractDataArts implements RunnableTask<StartJ
         AbstractConnection.HuaweiClientConfig config,
         String endpoint, String projectId, String workspaceId, String runName
     ) {
-        try (var client = DataArtsService.newHttpClient()){
+        try (var client = DataArtsService.newHttpClient(config.proxy())){
             DataArtsService.stopSupplementData(client, runContext, config, endpoint, projectId, workspaceId, runName);
         } catch (Exception e) {
             runContext.logger().warn(

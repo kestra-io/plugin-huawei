@@ -8,6 +8,7 @@ import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.FileSerde;
 import io.kestra.plugin.huawei.AbstractConnection;
+import io.kestra.plugin.huawei.ConnectionUtils.HuaweiProxy;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.EqualsAndHashCode;
@@ -17,6 +18,8 @@ import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.http.apache.ApacheHttpClient;
+import software.amazon.awssdk.http.apache.ProxyConfiguration;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
@@ -192,7 +195,26 @@ public abstract class AbstractGeminiDb extends AbstractConnection {
             .endpointOverride(endpointUri)
             .credentialsProvider(StaticCredentialsProvider.create(credentials))
             .region(Region.of(rRegion))
+            .httpClientBuilder(httpClientBuilder(config.proxy()))
             .build();
+    }
+
+    // The Apache transport is pinned explicitly (rather than discovered through the SPI) because it
+    // answers a 407 on the HTTPS CONNECT with the proxy credentials, which HttpURLConnection never does.
+    // System-property/env proxies are disabled so an explicit `proxy` is the only source of truth.
+    private static ApacheHttpClient.Builder httpClientBuilder(final HuaweiProxy proxy) {
+        var builder = ApacheHttpClient.builder();
+        if (proxy != null) {
+            var proxyConfiguration = ProxyConfiguration.builder()
+                .endpoint(URI.create("http://" + proxy.host() + ":" + proxy.port()))
+                .useSystemPropertyValues(false)
+                .useEnvironmentVariableValues(false);
+            if (proxy.username() != null) {
+                proxyConfiguration.username(proxy.username()).password(proxy.password());
+            }
+            builder.proxyConfiguration(proxyConfiguration.build());
+        }
+        return builder;
     }
 
     protected String renderedTableName(final RunContext runContext) throws Exception {
