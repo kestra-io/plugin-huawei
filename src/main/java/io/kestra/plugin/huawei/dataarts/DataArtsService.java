@@ -8,16 +8,14 @@ import com.huaweicloud.sdk.core.http.HttpRequest;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.plugin.huawei.AbstractConnection;
+import io.kestra.plugin.huawei.ConnectionUtils.HuaweiProxy;
+import io.kestra.plugin.huawei.dataarts.DataArtsHttpClient.Response;
 import io.kestra.plugin.huawei.dataarts.models.JobRun;
 import io.kestra.plugin.huawei.dataarts.models.SupplementDataRun;
 import jakarta.annotation.Nullable;
 
 import java.io.IOException;
-import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest.BodyPublishers;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -35,8 +33,8 @@ import java.util.stream.Collectors;
  * Static REST helpers for the DataArts Factory V2 API.
  *
  * <p>The Huawei v3 Java SDK does not generate typed methods for the DLF job lifecycle, so requests
- * are built manually and signed via the SDK core's {@link AKSKSigner}. The JDK {@link HttpClient}
- * handles transport.
+ * are built manually and signed via the SDK core's {@link AKSKSigner}. {@link DataArtsHttpClient}
+ * (OkHttp) handles transport.
  *
  * <p><b>API version</b>: all routes are {@code /v2/{project_id}/factory/...}. The {@code /v1/…}
  * job-lifecycle paths this class previously used are not published on the API gateway — every
@@ -47,15 +45,16 @@ import java.util.stream.Collectors;
  * routes at all. When changing a path here, confirm it against that metadata rather than the
  * public API docs.
  *
- * <p><b>Transport exemption</b>: this class uses {@link java.net.http.HttpClient} (JDK) instead of
+ * <p><b>Transport exemption</b>: this class uses an OkHttp client ({@link DataArtsHttpClient}) instead of
  * the Kestra internal HTTP client. The Huawei SDK's {@link AKSKSigner} requires a
  * {@link com.huaweicloud.sdk.core.http.HttpRequest} to compute the HMAC-SHA256 canonical request;
- * the Kestra client does not expose a compatible request type, so the raw JDK client is the only
- * viable transport here.
+ * the Kestra client does not expose a compatible request type, so a raw HTTP client is the only
+ * viable transport here. OkHttp (not the JDK client) because the JDK blocks Basic proxy authentication on
+ * HTTPS tunnels.
  */
 public final class DataArtsService {
 
-    // JDK's HttpRequest.Builder rejects these header names — filter them from signed headers.
+    // Managed by the transport — filter them from the signed headers before sending.
     private static final Set<String> RESTRICTED_HEADERS = Set.of(
         "connection", "content-length", "expect", "host", "transfer-encoding", "upgrade", "via"
     );
@@ -70,10 +69,8 @@ public final class DataArtsService {
     private DataArtsService() {
     }
 
-    public static HttpClient newHttpClient() {
-        return HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(10))
-            .build();
+    public static DataArtsHttpClient newHttpClient(@Nullable HuaweiProxy proxy) {
+        return new DataArtsHttpClient(proxy);
     }
 
     /**
@@ -162,7 +159,7 @@ public final class DataArtsService {
      * @return the run in its terminal state, never {@code null}
      */
     public static SupplementDataRun pollUntilTerminal(
-        HttpClient client,
+        DataArtsHttpClient client,
         RunContext runContext,
         AbstractConnection.HuaweiClientConfig config,
         String endpoint,
@@ -257,7 +254,7 @@ public final class DataArtsService {
      *                          (null → omitted, which means the API's own {@code 00:00-00:00} default)
      */
     public static void createSupplementData(
-        HttpClient client,
+        DataArtsHttpClient client,
         RunContext runContext,
         AbstractConnection.HuaweiClientConfig config,
         String endpoint,
@@ -348,7 +345,7 @@ public final class DataArtsService {
      */
     @Nullable
     public static SupplementDataRun getSupplementData(
-        HttpClient client,
+        DataArtsHttpClient client,
         RunContext runContext,
         AbstractConnection.HuaweiClientConfig config,
         String endpoint,
@@ -410,7 +407,7 @@ public final class DataArtsService {
      * {@link #createSupplementData}.
      */
     public static void stopSupplementData(
-        HttpClient client,
+        DataArtsHttpClient client,
         RunContext runContext,
         AbstractConnection.HuaweiClientConfig config,
         String endpoint,
@@ -441,7 +438,7 @@ public final class DataArtsService {
      * Use this when only the most-recent instance is needed to avoid O(n/limit) requests.
      */
     public static List<JobRun> listInstancesFirstPage(
-        HttpClient client,
+        DataArtsHttpClient client,
         AbstractConnection.HuaweiClientConfig config,
         String endpoint,
         String projectId,
@@ -453,7 +450,7 @@ public final class DataArtsService {
     }
 
     private static List<JobRun> fetchInstancePage(
-        HttpClient client,
+        DataArtsHttpClient client,
         AbstractConnection.HuaweiClientConfig config,
         String endpoint,
         String projectId,
@@ -520,7 +517,7 @@ public final class DataArtsService {
      * instance old enough to have aged out of the list at all.
      */
     public static JobRun getInstance(
-        HttpClient client,
+        DataArtsHttpClient client,
         AbstractConnection.HuaweiClientConfig config,
         String endpoint,
         String projectId,
@@ -579,8 +576,8 @@ public final class DataArtsService {
             .build();
     }
 
-    private static HttpResponse<String> invoke(
-        HttpClient client,
+    private static Response invoke(
+        DataArtsHttpClient client,
         AbstractConnection.HuaweiClientConfig config,
         String endpoint,
         String path,
@@ -606,8 +603,8 @@ public final class DataArtsService {
      *                     path given here must be raw too, and {@link #encodeUriComponent} is what
      *                     encodes it — once — for the request actually sent below.
      */
-    private static HttpResponse<String> invoke(
-        HttpClient client,
+    private static Response invoke(
+        DataArtsHttpClient client,
         AbstractConnection.HuaweiClientConfig config,
         String endpoint,
         String path,
@@ -645,32 +642,27 @@ public final class DataArtsService {
 
         var sdkReq = sdkReqBuilder.build();
 
-        var jdkReqBuilder = java.net.http.HttpRequest.newBuilder()
-            .uri(URI.create(buildWireUrl(endpoint, path, queryParams)))
-            .timeout(Duration.ofSeconds(30));
-
+        var wireHeaders = new LinkedHashMap<String, String>();
         if (workspaceId != null && !workspaceId.isBlank()) {
-            jdkReqBuilder.header("workspace", workspaceId);
+            wireHeaders.put("workspace", workspaceId);
         }
 
-        applyAuthHeaders(jdkReqBuilder, sdkReq, config, securityToken, hasSecurityToken);
+        applyAuthHeaders(wireHeaders, sdkReq, config, securityToken, hasSecurityToken);
 
-        // POST with no body still needs a publisher; noBody() works for GET.
-        var bodyPublisher = body != null
-            ? BodyPublishers.ofString(body)
-            : ("GET".equals(method) ? BodyPublishers.noBody() : BodyPublishers.ofString(""));
-
-        var jdkReq = jdkReqBuilder
-            .method(method, bodyPublisher)
-            .build();
-
+        var url = buildWireUrl(endpoint, path, queryParams);
         try {
-            return client.send(jdkReq, HttpResponse.BodyHandlers.ofString());
+            return client.send(method, url, wireHeaders, body);
         } catch (IOException e) {
             var reason = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            var proxy = client.proxy();
             throw new IOException(
-                "Cannot reach DataArts endpoint %s (%s). Check `endpointOverride` or `region`, and that the worker can reach the host.".formatted(endpoint, reason), e
-            );
+                "Cannot reach DataArts endpoint %s%s (%s). Check `endpointOverride` or `region`%s, and that the worker can reach the host."
+                    .formatted(
+                        endpoint,
+                        proxy != null ? " through HTTP proxy " + proxy.address() : "",
+                        reason,
+                        proxy != null ? ", the `proxy` address and port" : ""),
+                e);
         }
     }
 
@@ -701,7 +693,7 @@ public final class DataArtsService {
      * @throws IllegalArgumentException when neither authentication method is configured
      */
     private static void applyAuthHeaders(
-        java.net.http.HttpRequest.Builder jdkReqBuilder,
+        Map<String, String> wireHeaders,
         HttpRequest sdkReq,
         AbstractConnection.HuaweiClientConfig config,
         @Nullable String securityToken,
@@ -715,13 +707,13 @@ public final class DataArtsService {
                 .withAk(config.accessKeyId())
                 .withSk(config.secretAccessKey());
             var signedHeaders = AKSKSigner.getInstance().sign(sdkReq, signingCreds);
-            // JDK HttpRequest.Builder rejects restricted headers (Host, Connection, …) that the
-            // signer adds for canonical request computation. The JDK sets Host automatically.
+            // Restricted headers (Host, Content-Length, Connection, …) are added by the transport itself;
+            // the signer lists them only for the canonical request computation.
             signedHeaders.entrySet().stream()
                 .filter(e -> !RESTRICTED_HEADERS.contains(e.getKey().toLowerCase(Locale.ROOT)))
-                .forEach(e -> jdkReqBuilder.header(e.getKey(), e.getValue()));
+                .forEach(e -> wireHeaders.put(e.getKey(), e.getValue()));
             if (hasSecurityToken) {
-                jdkReqBuilder.header(SECURITY_TOKEN_HEADER, securityToken);
+                wireHeaders.put(SECURITY_TOKEN_HEADER, securityToken);
             }
             // AKSKSigner does not always echo Content-Type back in its header map, even though the
             // caller's withContentType() feeds it into the canonical request. When it doesn't, nothing
@@ -731,13 +723,13 @@ public final class DataArtsService {
             // value on the wire — a second, duplicate value would be comma-joined into
             // "application/json, application/json" and break signature verification.
             if (!containsHeaderIgnoreCase(signedHeaders, CONTENT_TYPE_HEADER)) {
-                jdkReqBuilder.header(CONTENT_TYPE_HEADER, JSON_CONTENT_TYPE);
+                wireHeaders.put(CONTENT_TYPE_HEADER, JSON_CONTENT_TYPE);
             }
         } else if (hasSecurityToken) {
-            jdkReqBuilder.header("X-Auth-Token", securityToken);
+            wireHeaders.put("X-Auth-Token", securityToken);
             // Nothing is signed on this path, so the header is set unconditionally — the gateway
             // requires it on POST regardless of the authentication method.
-            jdkReqBuilder.header(CONTENT_TYPE_HEADER, JSON_CONTENT_TYPE);
+            wireHeaders.put(CONTENT_TYPE_HEADER, JSON_CONTENT_TYPE);
         } else {
             throw new IllegalArgumentException(
                 "DataArts Studio requires either AK/SK credentials (accessKeyId + secretAccessKey) " +

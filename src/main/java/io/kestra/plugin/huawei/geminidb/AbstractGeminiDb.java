@@ -8,6 +8,7 @@ import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.FileSerde;
 import io.kestra.plugin.huawei.AbstractConnection;
+import io.kestra.plugin.huawei.ConnectionUtils.HuaweiProxy;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.EqualsAndHashCode;
@@ -15,15 +16,26 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
+import org.apache.http.conn.ConnectTimeoutException;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.awscore.exception.AwsServiceException;
+import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.core.interceptor.Context;
+import software.amazon.awssdk.core.interceptor.ExecutionAttributes;
+import software.amazon.awssdk.core.interceptor.ExecutionInterceptor;
+import software.amazon.awssdk.http.apache.ApacheHttpClient;
+import software.amazon.awssdk.http.apache.ProxyConfiguration;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
 import java.io.BufferedOutputStream;
 import java.io.FileOutputStream;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -188,11 +200,78 @@ public abstract class AbstractGeminiDb extends AbstractConnection {
 
         var rRegion = (config.region() != null && !config.region().isBlank()) ? config.region() : DEFAULT_SIGNING_REGION;
 
+        var tunnelled = "https".equalsIgnoreCase(endpointUri.getScheme());
+
         return DynamoDbClient.builder()
             .endpointOverride(endpointUri)
             .credentialsProvider(StaticCredentialsProvider.create(credentials))
             .region(Region.of(rRegion))
+            .httpClientBuilder(httpClientBuilder(config.proxy()))
+            .overrideConfiguration(o -> {
+                if (config.proxy() != null) {
+                    o.addExecutionInterceptor(new ProxyErrorInterceptor(config.proxy(), tunnelled));
+                }
+            })
             .build();
+    }
+
+    // Names the proxy (never its password) in the failures only a proxy adds; any other client-side failure is returned untouched.
+    private record ProxyErrorInterceptor(HuaweiProxy proxy, boolean tunnelled) implements ExecutionInterceptor {
+        @Override
+        public Throwable modifyException(final Context.FailedExecution context, final ExecutionAttributes executionAttributes) {
+            var failure = context.exception();
+            if (failure instanceof AwsServiceException service && service.statusCode() == 407) {
+                // the SDK requires the returned exception to keep the original service exception type
+                return service.toBuilder()
+                    .message("HTTP proxy " + proxy.address() + " rejected the proxy credentials (HTTP 407) — " +
+                        "check proxy.username and proxy.password")
+                    .build();
+            }
+            // Apache returns a refused CONNECT as the proxy's own response: a service error with no error code
+            if (tunnelled && failure instanceof AwsServiceException service && service.statusCode() >= 400
+                && (service.awsErrorDetails() == null || service.awsErrorDetails().errorCode() == null)) {
+                return service.toBuilder()
+                    .message("Request through HTTP proxy " + proxy.address() + " failed with HTTP " + service.statusCode() +
+                        " and no GeminiDB error — the proxy may have refused the CONNECT tunnel (check its ACL): " +
+                        service.getMessage())
+                    .build();
+            }
+            if (failure instanceof SdkClientException && isProxyFailure(failure)) {
+                return SdkClientException.create(
+                    "Request failed through HTTP proxy " + proxy.address() + " — check that the proxy is " +
+                        "reachable and `proxy.address`/`proxy.port` are correct: " + failure.getMessage(), failure);
+            }
+            return failure;
+        }
+
+        // The client only ever opens a socket to the proxy, so a connect-phase failure is a proxy failure by construction.
+        private static boolean isProxyFailure(final Throwable failure) {
+            for (var cause = failure; cause != null; cause = cause.getCause()) {
+                if (cause instanceof ConnectException
+                    || cause instanceof NoRouteToHostException
+                    || cause instanceof UnknownHostException
+                    || cause instanceof ConnectTimeoutException) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    // Pinned (not SPI-discovered): Apache answers a 407 on the HTTPS CONNECT, HttpURLConnection never does.
+    private static ApacheHttpClient.Builder httpClientBuilder(final HuaweiProxy proxy) {
+        var builder = ApacheHttpClient.builder();
+        if (proxy != null) {
+            var proxyConfiguration = ProxyConfiguration.builder()
+                .endpoint(URI.create("http://" + proxy.host() + ":" + proxy.port()))
+                .useSystemPropertyValues(false)
+                .useEnvironmentVariableValues(false);
+            if (proxy.username() != null) {
+                proxyConfiguration.username(proxy.username()).password(proxy.password());
+            }
+            builder.proxyConfiguration(proxyConfiguration.build());
+        }
+        return builder;
     }
 
     protected String renderedTableName(final RunContext runContext) throws Exception {

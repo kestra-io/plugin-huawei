@@ -7,6 +7,7 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.huawei.AbstractConnection;
+import io.kestra.plugin.huawei.ConnectionUtils;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
@@ -68,7 +69,8 @@ public abstract class AbstractRfs extends AbstractConnection implements RfsConne
         var rSuffix = runContext.render(endpointSuffix).as(String.class).orElse(null);
 
         var creds = buildCredentials(config);
-        var builder = AosClient.newBuilder().withCredential(creds);
+        var builder = AosClient.newBuilder().withCredential(creds)
+            .withHttpConfig(ConnectionUtils.httpConfig(config.proxy()));
 
         RfsUtils.requireProjectIdForCustomEndpoint(rOverride, rSuffix, config.projectId());
 

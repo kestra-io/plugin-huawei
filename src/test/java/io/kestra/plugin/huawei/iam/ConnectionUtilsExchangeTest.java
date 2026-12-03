@@ -116,7 +116,7 @@ class ConnectionUtilsExchangeTest {
             .build();
 
         var result = ConnectionUtils.exchangeForTemporaryCredentials(
-            runContext, config, "eu-west-101", wireMockUrl());
+            runContext, config, "eu-west-101", wireMockUrl(), null);
 
         assertThat(result.accessKeyId(), equalTo(TEMP_AK));
         assertThat(result.secretAccessKey(), equalTo(TEMP_SK));
@@ -137,7 +137,7 @@ class ConnectionUtilsExchangeTest {
             .build();
 
         var result = ConnectionUtils.exchangeForTemporaryCredentials(
-            runContext, config, "eu-west-101", wireMockUrl());
+            runContext, config, "eu-west-101", wireMockUrl(), null);
 
         assertThat(result.accessKeyId(), equalTo(TEMP_AK));
         assertThat(result.secretAccessKey(), equalTo(TEMP_SK));
@@ -159,7 +159,7 @@ class ConnectionUtilsExchangeTest {
             .build();
 
         var result = ConnectionUtils.exchangeForTemporaryCredentials(
-            runContext, config, "eu-west-101", wireMockUrl());
+            runContext, config, "eu-west-101", wireMockUrl(), null);
 
         assertThat(result.accessKeyId(), equalTo(TEMP_AK));
     }
@@ -174,7 +174,7 @@ class ConnectionUtilsExchangeTest {
 
         var ex = assertThrows(IllegalArgumentException.class,
             () -> ConnectionUtils.exchangeForTemporaryCredentials(
-                runContext, config, "eu-west-101", wireMockUrl()));
+                runContext, config, "eu-west-101", wireMockUrl(), null));
         assertThat(ex.getMessage().toLowerCase().contains("token"), is(true));
     }
 
@@ -209,7 +209,7 @@ class ConnectionUtilsExchangeTest {
 
         var ex = assertThrows(IllegalStateException.class,
             () -> ConnectionUtils.exchangeForTemporaryCredentials(
-                runContext, config, "eu-west-101", wireMockUrl()));
+                runContext, config, "eu-west-101", wireMockUrl(), null));
 
         assertThat(ex.getMessage(), containsString("401"));
         assertThat(ex.getMessage(), containsString("The account is locked."));
@@ -239,7 +239,7 @@ class ConnectionUtilsExchangeTest {
 
         var ex = assertThrows(IllegalStateException.class,
             () -> ConnectionUtils.exchangeForTemporaryCredentials(
-                runContext, config, "eu-west-101", wireMockUrl()));
+                runContext, config, "eu-west-101", wireMockUrl(), null));
 
         // Status code always present; raw body not echoed (avoids leaking any echoed request data)
         assertThat(ex.getMessage(), containsString("403"));
@@ -271,7 +271,7 @@ class ConnectionUtilsExchangeTest {
 
         var ex = assertThrows(IllegalStateException.class,
             () -> ConnectionUtils.exchangeForTemporaryCredentials(
-                runContext, config, "eu-west-101", wireMockUrl()));
+                runContext, config, "eu-west-101", wireMockUrl(), null));
 
         assertThat(ex.getMessage(), containsString("401"));
         assertThat(ex.getMessage(), containsString("username, password"));
@@ -296,7 +296,7 @@ class ConnectionUtilsExchangeTest {
 
         // Override routes the derived EU URL to the local WireMock server.
         var result = ConnectionUtils.exchangeForTemporaryCredentials(
-            runContext, config, "eu-west-101", wireMockUrl());
+            runContext, config, "eu-west-101", wireMockUrl(), null);
 
         assertThat(result.accessKeyId(), equalTo(TEMP_AK));
         assertThat(result.securityToken(), equalTo(SECURITY_TOKEN));
@@ -316,7 +316,7 @@ class ConnectionUtilsExchangeTest {
 
         // Explicit override still takes precedence (routes to WireMock), so the call succeeds.
         var result = ConnectionUtils.exchangeForTemporaryCredentials(
-            runContext, config, "cn-north-4", wireMockUrl());
+            runContext, config, "cn-north-4", wireMockUrl(), null);
 
         assertThat(result.accessKeyId(), equalTo(TEMP_AK));
     }
@@ -334,7 +334,7 @@ class ConnectionUtilsExchangeTest {
             .build();
 
         var result = ConnectionUtils.exchangeForTemporaryCredentials(
-            runContext, config, "eu-west-101", wireMockUrl());
+            runContext, config, "eu-west-101", wireMockUrl(), null);
 
         assertThat(result.accessKeyId(), equalTo(TEMP_AK));
         assertThat(result.securityToken(), equalTo(SECURITY_TOKEN));

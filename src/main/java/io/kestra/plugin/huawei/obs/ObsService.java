@@ -71,6 +71,10 @@ public final class ObsService {
         obsConfig.setPathStyle(rPathStyle != null && rPathStyle);
         obsConfig.setAuthType((rAuthType != null ? rAuthType : AuthType.OBS).toSdkEnum());
         obsConfig.setHttpsOnly(endpoint.startsWith("https://"));
+        if (config.proxy() != null) {
+            var proxy = config.proxy();
+            obsConfig.setHttpProxy(proxy.host(), proxy.port(), proxy.username(), proxy.password());
+        }
 
         if (config.securityToken() != null && !config.securityToken().isBlank()) {
             return new ObsClient(config.accessKeyId(), config.secretAccessKey(), config.securityToken(), obsConfig);

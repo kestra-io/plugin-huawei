@@ -1,5 +1,6 @@
 package io.kestra.plugin.huawei.koocli;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -25,7 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 @SuperBuilder
-@ToString(exclude = {"accessKeyId", "secretAccessKey", "securityToken", "temporaryCredentials"})
+@ToString(exclude = {"accessKeyId", "secretAccessKey", "securityToken", "temporaryCredentials", "proxy"})
 @EqualsAndHashCode
 @Getter
 @NoArgsConstructor
@@ -193,6 +194,8 @@ public class KooCLI extends AbstractExecScript implements RunnableTask<ScriptOut
     protected Property<String> domainId;
     protected Property<String> region;
     protected Property<TemporaryCredentialsConfig> temporaryCredentials;
+
+    protected ProxyConfiguration proxy;
 
     @Schema(
         title = "KooCLI (hcloud) commands to execute",

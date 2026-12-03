@@ -11,7 +11,7 @@ import io.kestra.core.models.executions.metrics.Counter;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
-import io.kestra.plugin.huawei.obs.AbstractObsObject;
+import io.kestra.plugin.huawei.ConnectionUtils;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
@@ -21,8 +21,10 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
-import java.io.InputStream;
+import java.io.FileInputStream;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.Map;
 
 @SuperBuilder
@@ -57,6 +59,30 @@ import java.util.Map;
                     from: "{{ inputs.file }}"
                     key: "uploads/data.csv"
                     contentType: "text/csv"
+                """
+        ),
+        @Example(
+            title = "Upload a file to OBS through an authenticated HTTP proxy.",
+            full = true,
+            code = """
+                id: obs_upload_proxy
+                namespace: company.team
+
+                tasks:
+                  - id: upload
+                    type: io.kestra.plugin.huawei.obs.Upload
+                    accessKeyId: "{{ secret('HUAWEI_AK') }}"
+                    secretAccessKey: "{{ secret('HUAWEI_SK') }}"
+                    region: "eu-west-101"
+                    bucket: "my-bucket"
+                    from: "{{ inputs.file }}"
+                    key: "uploads/data.csv"
+                    proxy:
+                      type: HTTP
+                      address: proxy.example.com
+                      port: 3128
+                      username: "{{ secret('PROXY_USER') }}"
+                      password: "{{ secret('PROXY_PASSWORD') }}"
                 """
         )
     },
@@ -143,18 +169,34 @@ public class Upload extends AbstractObsObject implements RunnableTask<Upload.Out
                 meta.setObjectStorageClass(rStorageClass);
             }
 
-            try (InputStream in = runContext.storage().getFile(fileUri)) {
-                var req = new PutObjectRequest(rBucket, rKey, in);
-                req.setMetadata(meta);
-                var result = obs.putObject(req);
-                runContext.logger().debug("Upload complete, ETag={}", result.getEtag());
-                runContext.metric(Counter.of("file.size", fileSize));
-                return Output.builder()
-                    .bucket(rBucket)
-                    .key(rKey)
-                    .eTag(result.getEtag())
-                    .versionId(result.getVersionId())
-                    .build();
+            // The OBS SDK replays the body after a proxy 407 only from a file-backed stream, so stage it on disk when proxied.
+            var staged = ConnectionUtils.resolveProxy(runContext, getProxy()) != null
+                ? runContext.workingDir().createTempFile()
+                : null;
+            try {
+                if (staged != null) {
+                    try (var storageIn = runContext.storage().getFile(fileUri)) {
+                        Files.copy(storageIn, staged, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                }
+
+                try (var in = staged != null ? new FileInputStream(staged.toFile()) : runContext.storage().getFile(fileUri)) {
+                    var req = new PutObjectRequest(rBucket, rKey, in);
+                    req.setMetadata(meta);
+                    var result = obs.putObject(req);
+                    runContext.logger().debug("Upload complete, ETag={}", result.getEtag());
+                    runContext.metric(Counter.of("file.size", fileSize));
+                    return Output.builder()
+                        .bucket(rBucket)
+                        .key(rKey)
+                        .eTag(result.getEtag())
+                        .versionId(result.getVersionId())
+                        .build();
+                }
+            } finally {
+                if (staged != null) {
+                    Files.deleteIfExists(staged);
+                }
             }
         }
     }

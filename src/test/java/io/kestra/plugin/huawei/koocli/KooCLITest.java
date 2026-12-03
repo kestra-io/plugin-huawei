@@ -131,7 +131,7 @@ class KooCLITest {
     void buildConfigureCommand_withAllFields_includesSecurityToken() throws Exception {
         var task = KooCLI.builder().build();
         var clientConfig = new AbstractConnection.HuaweiClientConfig(
-            FAKE_AK, FAKE_SK, "fake-token", null, null, "eu-west-101");
+            FAKE_AK, FAKE_SK, "fake-token", null, null, "eu-west-101", null);
 
         var command = buildConfigureCommand(task, clientConfig);
 
@@ -146,7 +146,7 @@ class KooCLITest {
     void buildConfigureCommand_withCredentials_failsFastOnConfigureError() throws Exception {
         var task = KooCLI.builder().build();
         var clientConfig = new AbstractConnection.HuaweiClientConfig(
-            FAKE_AK, FAKE_SK, null, null, null, "eu-west-101");
+            FAKE_AK, FAKE_SK, null, null, null, "eu-west-101", null);
 
         var command = buildConfigureCommand(task, clientConfig);
 
@@ -157,7 +157,7 @@ class KooCLITest {
     void buildConfigureCommand_withoutSecurityToken_omitsSecurityTokenFlag() throws Exception {
         var task = KooCLI.builder().build();
         var clientConfig = new AbstractConnection.HuaweiClientConfig(
-            FAKE_AK, FAKE_SK, null, null, null, "eu-west-101");
+            FAKE_AK, FAKE_SK, null, null, null, "eu-west-101", null);
 
         var command = buildConfigureCommand(task, clientConfig);
 
@@ -168,7 +168,7 @@ class KooCLITest {
     @Test
     void buildConfigureCommand_withNoCredentials_returnsNull() throws Exception {
         var task = KooCLI.builder().build();
-        var clientConfig = new AbstractConnection.HuaweiClientConfig(null, null, null, null, null, null);
+        var clientConfig = new AbstractConnection.HuaweiClientConfig(null, null, null, null, null, null, null);
 
         assertThat(buildConfigureCommand(task, clientConfig), is(nullValue()));
     }
@@ -189,7 +189,7 @@ class KooCLITest {
             .build();
         var runContext = runContextFactory.of(Collections.emptyMap());
         var clientConfig = new AbstractConnection.HuaweiClientConfig(
-            FAKE_AK, FAKE_SK, "fake-token", null, null, "eu-west-101");
+            FAKE_AK, FAKE_SK, "fake-token", null, null, "eu-west-101", null);
 
         var env = buildEnv(task, runContext, clientConfig);
 
@@ -207,7 +207,7 @@ class KooCLITest {
             .build();
         var runContext = runContextFactory.of(Collections.emptyMap());
         var clientConfig = new AbstractConnection.HuaweiClientConfig(
-            FAKE_AK, FAKE_SK, null, null, null, "eu-west-101");
+            FAKE_AK, FAKE_SK, null, null, null, "eu-west-101", null);
 
         var env = buildEnv(task, runContext, clientConfig);
 
@@ -223,7 +223,7 @@ class KooCLITest {
             .build();
         var runContext = runContextFactory.of(Collections.emptyMap());
         var clientConfig = new AbstractConnection.HuaweiClientConfig(
-            FAKE_AK, FAKE_SK, null, null, null, "eu-west-101");
+            FAKE_AK, FAKE_SK, null, null, null, "eu-west-101", null);
 
         var env = buildEnv(task, runContext, clientConfig);
 

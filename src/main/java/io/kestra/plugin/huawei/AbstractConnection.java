@@ -1,7 +1,9 @@
 package io.kestra.plugin.huawei;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.Task;
+import io.kestra.plugin.huawei.ConnectionUtils.HuaweiProxy;
 import jakarta.annotation.Nullable;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -10,7 +12,7 @@ import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
 @SuperBuilder
-@ToString(exclude = {"accessKeyId", "secretAccessKey", "securityToken", "temporaryCredentials"})
+@ToString(exclude = {"accessKeyId", "secretAccessKey", "securityToken", "temporaryCredentials", "proxy"})
 @EqualsAndHashCode
 @Getter
 @NoArgsConstructor
@@ -27,6 +29,8 @@ public abstract class AbstractConnection extends Task implements AbstractConnect
 
     protected Property<TemporaryCredentialsConfig> temporaryCredentials;
 
+    protected ProxyConfiguration proxy;
+
     /**
      * Snapshot of all connection-level Huawei properties after templating has been rendered.
      *
@@ -40,7 +44,8 @@ public abstract class AbstractConnection extends Task implements AbstractConnect
         @Nullable String securityToken,
         @Nullable String projectId,
         @Nullable String domainId,
-        @Nullable String region
+        @Nullable String region,
+        @Nullable HuaweiProxy proxy
     ) {
         @Override
         public String toString() {
@@ -51,6 +56,7 @@ public abstract class AbstractConnection extends Task implements AbstractConnect
                 ", projectId=" + projectId +
                 ", domainId=" + domainId +
                 ", region=" + region +
+                ", proxy=" + proxy +
                 ']';
         }
 

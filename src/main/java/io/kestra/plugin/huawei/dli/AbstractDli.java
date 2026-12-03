@@ -6,6 +6,7 @@ import com.huaweicloud.sdk.dli.v1.region.DliRegion;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.huawei.AbstractConnection;
+import io.kestra.plugin.huawei.ConnectionUtils;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -30,7 +31,8 @@ public abstract class AbstractDli extends AbstractConnection implements DliConne
         var rSuffix = runContext.render(endpointSuffix).as(String.class).orElse(null);
 
         var creds = buildCredentials(config);
-        var builder = DliClient.newBuilder().withCredential(creds);
+        var builder = DliClient.newBuilder().withCredential(creds)
+            .withHttpConfig(ConnectionUtils.httpConfig(config.proxy()));
 
         DliUtils.requireProjectIdForCustomEndpoint(rOverride, rSuffix, config.projectId());
 

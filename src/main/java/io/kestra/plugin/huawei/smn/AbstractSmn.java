@@ -6,6 +6,7 @@ import com.huaweicloud.sdk.smn.v2.region.SmnRegion;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.huawei.AbstractConnection;
+import io.kestra.plugin.huawei.ConnectionUtils;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -30,7 +31,8 @@ public abstract class AbstractSmn extends AbstractConnection implements SmnConne
         var rSuffix = runContext.render(endpointSuffix).as(String.class).orElse(null);
 
         var creds = buildCredentials(config);
-        var builder = SmnClient.newBuilder().withCredential(creds);
+        var builder = SmnClient.newBuilder().withCredential(creds)
+            .withHttpConfig(ConnectionUtils.httpConfig(config.proxy()));
 
         SmnUtils.requireProjectIdForCustomEndpoint(rOverride, rSuffix, config.projectId());
 

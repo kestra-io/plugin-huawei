@@ -6,6 +6,7 @@ import com.huaweicloud.sdk.core.auth.BasicCredentials;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.huawei.AbstractConnection;
+import io.kestra.plugin.huawei.ConnectionUtils;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -30,7 +31,8 @@ public abstract class AbstractCes extends AbstractConnection implements CesConne
         var rSuffix = runContext.render(endpointSuffix).as(String.class).orElse(null);
 
         var creds = buildCredentials(config);
-        var builder = CesClient.newBuilder().withCredential(creds);
+        var builder = CesClient.newBuilder().withCredential(creds)
+            .withHttpConfig(ConnectionUtils.httpConfig(config.proxy()));
 
         var customEndpoint = (rOverride != null && !rOverride.isBlank()) || (rSuffix != null && !rSuffix.isBlank());
 

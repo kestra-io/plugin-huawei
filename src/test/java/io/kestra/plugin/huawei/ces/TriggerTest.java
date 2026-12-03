@@ -12,6 +12,7 @@ import io.kestra.core.runners.DefaultRunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.runners.RunContextInitializer;
 import io.kestra.core.utils.IdUtils;
+import io.kestra.plugin.huawei.TestProxy;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -27,7 +28,9 @@ import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlMatching;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.hamcrest.Matchers.notNullValue;
 
 @KestraTest
@@ -48,7 +51,7 @@ class TriggerTest {
 
     @BeforeAll
     void startWireMock() {
-        wireMock = new WireMockServer(WireMockConfiguration.wireMockConfig().dynamicPort());
+        wireMock = new WireMockServer(WireMockConfiguration.wireMockConfig().dynamicPort().dynamicHttpsPort());
         wireMock.start();
         WireMock.configureFor("localhost", wireMock.port());
     }
@@ -104,6 +107,37 @@ class TriggerTest {
         var execution = result.get();
         assertThat(execution, notNullValue());
         assertThat(execution.getId(), notNullValue());
+    }
+
+    // The Query delegate is built inside evaluate(), so an authenticated CONNECT reaching the proxy proves the
+    // trigger forwarded its proxy; TLS then fails because WireMock's certificate is not trusted.
+    @Test
+    void evaluate_withProxy_forwardsItToTheQueryDelegate() throws Exception {
+        try (var proxy = new TestProxy()) {
+            var trigger = Trigger.builder()
+                .id(IdUtils.create())
+                .type(Trigger.class.getName())
+                .accessKeyId(Property.ofValue(FAKE_AK))
+                .secretAccessKey(Property.ofValue(FAKE_SK))
+                .projectId(Property.ofValue(PROJECT_ID))
+                .endpointOverride(Property.ofValue("https://localhost:" + wireMock.httpsPort()))
+                .namespace(Property.ofValue("SYS.ECS"))
+                .metricName(Property.ofValue("cpu_util"))
+                .dimensions(Property.ofValue(List.of(
+                    Dimension.builder().name(Property.ofValue("instance_id")).value(Property.ofValue("abc123")).build()
+                )))
+                .proxy(proxy.configuration())
+                .build();
+
+            var flow = buildFlow();
+            var triggerContext = buildTriggerContext(trigger);
+            var runContext = triggerRunContext(flow, trigger, triggerContext);
+            var conditionContext = new ConditionContext(flow, null, runContext, Collections.emptyMap(), null);
+
+            assertThrows(Exception.class, () -> trigger.evaluate(conditionContext, triggerContext));
+
+            assertThat(proxy.accepted(), hasItem("CONNECT localhost:" + wireMock.httpsPort()));
+        }
     }
 
     @Test

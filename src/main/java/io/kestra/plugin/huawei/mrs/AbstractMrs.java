@@ -8,6 +8,7 @@ import com.huaweicloud.sdk.mrs.v2.region.MrsRegion;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.huawei.AbstractConnection;
+import io.kestra.plugin.huawei.ConnectionUtils;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -58,6 +59,7 @@ public abstract class AbstractMrs extends AbstractConnection implements MrsConne
         MrsUtils.requireProjectIdForCustomEndpoint(rOverride, rSuffix, config.projectId());
 
         builder.withCredential(buildCredentials(config));
+        builder.withHttpConfig(ConnectionUtils.httpConfig(config.proxy()));
 
         if (rOverride != null && !rOverride.isBlank()) {
             builder.withEndpoint(MrsUtils.stripTrailingSlash(rOverride.trim()));

@@ -4,6 +4,7 @@ import com.huaweicloud.sdk.core.auth.BasicCredentials;
 import com.huaweicloud.sdk.core.auth.GlobalCredentials;
 import com.huaweicloud.sdk.core.exception.SdkException;
 import com.huaweicloud.sdk.core.exception.ServiceResponseException;
+import com.huaweicloud.sdk.core.http.HttpConfig;
 import com.huaweicloud.sdk.iam.v3.IAMCredentials;
 import com.huaweicloud.sdk.iam.v3.IamClient;
 import com.huaweicloud.sdk.iam.v3.model.AuthScope;
@@ -22,11 +23,14 @@ import com.huaweicloud.sdk.iam.v3.model.PwdPasswordUserDomain;
 import com.huaweicloud.sdk.iam.v3.model.TokenAuth;
 import com.huaweicloud.sdk.iam.v3.model.TokenAuthIdentity;
 import com.huaweicloud.sdk.iam.v3.region.IamRegion;
+import io.kestra.core.exceptions.IllegalVariableEvaluationException;
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.huawei.iam.GetTemporaryCredentials.AuthMethod;
 import io.kestra.plugin.huawei.iam.GetTemporaryCredentials.TokenScope;
 import jakarta.annotation.Nullable;
 
+import java.net.Proxy;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -67,6 +71,87 @@ public final class ConnectionUtils {
     }
 
     /**
+     * Rendered, validated HTTP proxy settings. {@code username}/{@code password} are either both set or
+     * both {@code null}; {@link #toString()} redacts the password so the record is safe to log.
+     */
+    public record HuaweiProxy(String host, int port, @Nullable String username, @Nullable String password) {
+        @Override
+        public String toString() {
+            return "HuaweiProxy[host=" + host + ", port=" + port + ", username=" + username +
+                ", password=" + (password == null ? null : "****") + ']';
+        }
+
+        public String address() {
+            return host + ":" + port;
+        }
+    }
+
+    /**
+     * Renders the {@code proxy} property into proxy settings, or {@code null} when no proxy applies
+     * (property unset, or blank {@code address}).
+     *
+     * <p>Every HTTP client in this plugin supports HTTP proxies only, so an {@code address} with a
+     * {@code type} other than {@code HTTP} (including the default {@code DIRECT}) is rejected rather
+     * than silently ignored.
+     */
+    @Nullable
+    public static HuaweiProxy resolveProxy(RunContext runContext, @Nullable ProxyConfiguration proxy)
+        throws IllegalVariableEvaluationException {
+        if (proxy == null) {
+            return null;
+        }
+
+        var rAddress = runContext.render(proxy.getAddress()).as(String.class).map(String::trim).filter(a -> !a.isEmpty());
+        if (rAddress.isEmpty()) {
+            return null;
+        }
+        // The raw value is deliberately never echoed: an address like `user:pass@proxy` or
+        // `http://user:pass@proxy:3128` carries a password, and the message ends up in logs and the UI.
+        if (rAddress.get().contains("@") || rAddress.get().contains("/")) {
+            throw new IllegalArgumentException(
+                "proxy.address must be a bare host name or IP (e.g. proxy.example.com) — without a scheme, " +
+                    "credentials ('user:pass@') or a path; set the scheme through proxy.type, the port " +
+                    "through proxy.port and the credentials through proxy.username/proxy.password");
+        }
+
+        var rType = runContext.render(proxy.getType()).as(Proxy.Type.class).orElse(Proxy.Type.DIRECT);
+        if (rType != Proxy.Type.HTTP) {
+            throw new IllegalArgumentException(
+                "Huawei Cloud clients only support HTTP proxies: set proxy.type to HTTP (got " + rType + ")");
+        }
+
+        var rPort = runContext.render(proxy.getPort()).as(Integer.class)
+            .orElseThrow(() -> new IllegalArgumentException("proxy.port is required when proxy.address is set"));
+        if (rPort < 1 || rPort > 65535) {
+            throw new IllegalArgumentException("proxy.port must be between 1 and 65535 (got " + rPort + ")");
+        }
+
+        var rUsername = runContext.render(proxy.getUsername()).as(String.class).filter(u -> !u.isBlank());
+        var rPassword = runContext.render(proxy.getPassword()).as(String.class).filter(p -> !p.isBlank());
+        if (rUsername.isPresent() != rPassword.isPresent()) {
+            throw new IllegalArgumentException(
+                "proxy.username and proxy.password must be set together — only one of them is set");
+        }
+
+        return new HuaweiProxy(rAddress.get(), rPort, rUsername.orElse(null), rPassword.orElse(null));
+    }
+
+    /**
+     * Builds the SDK {@link HttpConfig}: the SDK default, plus the proxy when one is set. The SDK core
+     * turns the host/port into an OkHttp HTTP proxy and answers a 407 with Basic {@code Proxy-Authorization}.
+     */
+    public static HttpConfig httpConfig(@Nullable HuaweiProxy proxy) {
+        var httpConfig = HttpConfig.getDefaultHttpConfig();
+        if (proxy != null) {
+            httpConfig.withProxyHost(proxy.host()).withProxyPort(proxy.port());
+            if (proxy.username() != null) {
+                httpConfig.withProxyUsername(proxy.username()).withProxyPassword(proxy.password());
+            }
+        }
+        return httpConfig;
+    }
+
+    /**
      * Exchanges IAM credentials for short-lived STS temporary credentials.
      *
      * <p>Supports two authentication methods:
@@ -81,12 +166,15 @@ public final class ConnectionUtils {
      * @param region           rendered region identifier (e.g. {@code eu-west-101})
      * @param endpointOverride optional IAM endpoint override; {@code null} uses the production endpoint
      *                         derived from {@code region}
+     * @param proxy            when not {@code null}, routes both IAM calls (password login and STS
+     *                         exchange) through it
      */
     public static TemporaryCredentials exchangeForTemporaryCredentials(
         RunContext runContext,
         TemporaryCredentialsConfig config,
         String region,
-        @Nullable String endpointOverride
+        @Nullable String endpointOverride,
+        @Nullable HuaweiProxy proxy
     ) throws Exception {
         var rAuthMethod = runContext.render(config.getAuthMethod()).as(AuthMethod.class).orElse(AuthMethod.PASSWORD);
         var rDuration = runContext.render(config.getDurationSeconds()).as(Integer.class).orElse(900);
@@ -103,13 +191,14 @@ public final class ConnectionUtils {
 
         var resolvedToken = switch (rAuthMethod) {
             case TOKEN -> resolveIamToken(runContext, config);
-            case PASSWORD -> obtainTokenByPassword(runContext, config, region, iamBaseUrl);
+            case PASSWORD -> obtainTokenByPassword(runContext, config, region, iamBaseUrl, proxy);
         };
 
         // Both the token call and the STS call must target the same partition.
         var client = IamClient.newBuilder()
             .withCredential(new IAMCredentials().withXAuthToken(resolvedToken))
             .withEndpoint(iamBaseUrl)
+            .withHttpConfig(httpConfig(proxy))
             .build();
 
         var response = client.createTemporaryAccessKeyByToken(buildStsRequest(resolvedToken, rDuration));
@@ -158,7 +247,8 @@ public final class ConnectionUtils {
         RunContext runContext,
         TemporaryCredentialsConfig config,
         String region,
-        String iamBaseUrl
+        String iamBaseUrl,
+        @Nullable HuaweiProxy proxy
     ) throws Exception {
         var rUsername = runContext.render(config.getUsername()).as(String.class)
             .orElseThrow(() -> new IllegalArgumentException(
@@ -184,6 +274,7 @@ public final class ConnectionUtils {
             var client = IamClient.newBuilder()
                 .withCredential(passwordBootstrapCredentials())
                 .withEndpoint(iamBaseUrl)
+                .withHttpConfig(httpConfig(proxy))
                 .build();
 
             var response = client.keystoneCreateUserTokenByPassword(request);
@@ -342,6 +433,7 @@ public final class ConnectionUtils {
         return IamClient.newBuilder()
             .withCredential(globalCredentials(config))
             .withRegion(IamRegion.valueOf(config.region()))
+            .withHttpConfig(httpConfig(config.proxy()))
             .build();
     }
 
@@ -354,6 +446,7 @@ public final class ConnectionUtils {
         return IamClient.newBuilder()
             .withCredential(globalCredentials(config))
             .withEndpoint(endpointOverride)
+            .withHttpConfig(httpConfig(config.proxy()))
             .build();
     }
 
@@ -365,7 +458,7 @@ public final class ConnectionUtils {
      *
      * @throws IllegalArgumentException if {@code region} is null or not a known IAM region
      */
-    static IamClient iamClientWithToken(String token, String region) {
+    static IamClient iamClientWithToken(String token, String region, @Nullable HuaweiProxy proxy) {
         if (region == null || region.isBlank()) {
             throw new IllegalArgumentException(
                 "region is required to resolve the IAM endpoint — set the 'region' property (e.g. eu-west-101)");
@@ -373,6 +466,7 @@ public final class ConnectionUtils {
         return IamClient.newBuilder()
             .withCredential(new IAMCredentials().withXAuthToken(token))
             .withRegion(IamRegion.valueOf(region))
+            .withHttpConfig(httpConfig(proxy))
             .build();
     }
 

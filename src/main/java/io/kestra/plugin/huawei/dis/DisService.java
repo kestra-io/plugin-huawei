@@ -9,6 +9,7 @@ import com.huaweicloud.sdk.dis.v2.model.ShowCursorRequest;
 import com.huaweicloud.sdk.dis.v2.model.ShowStreamRequest;
 import com.huaweicloud.sdk.dis.v2.region.DisRegion;
 import io.kestra.plugin.huawei.AbstractConnection;
+import io.kestra.plugin.huawei.ConnectionUtils;
 import org.slf4j.Logger;
 
 import java.time.Instant;
@@ -34,7 +35,8 @@ final class DisService {
         DisUtils.requireProjectIdForCustomEndpoint(rOverride, rSuffix, config.projectId());
 
         var creds = buildCredentials(config);
-        var builder = DisClient.newBuilder().withCredential(creds);
+        var builder = DisClient.newBuilder().withCredential(creds)
+            .withHttpConfig(ConnectionUtils.httpConfig(config.proxy()));
 
         if (rOverride != null && !rOverride.isBlank()) {
             builder.withEndpoint(DisUtils.stripTrailingSlash(rOverride.trim()));

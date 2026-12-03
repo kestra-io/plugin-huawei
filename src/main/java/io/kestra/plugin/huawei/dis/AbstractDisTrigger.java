@@ -1,6 +1,7 @@
 package io.kestra.plugin.huawei.dis;
 
 import com.huaweicloud.sdk.dis.v2.DisClient;
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.triggers.AbstractTrigger;
 import io.kestra.core.runners.RunContext;
@@ -21,7 +22,7 @@ import lombok.experimental.SuperBuilder;
  * each one — exactly as {@code AbstractCesTrigger}/{@code AbstractObsTrigger} do for their services.
  */
 @SuperBuilder
-@ToString(exclude = {"accessKeyId", "secretAccessKey", "securityToken", "temporaryCredentials"})
+@ToString(exclude = {"accessKeyId", "secretAccessKey", "securityToken", "temporaryCredentials", "proxy"})
 @EqualsAndHashCode
 @Getter
 @NoArgsConstructor
@@ -34,6 +35,8 @@ public abstract class AbstractDisTrigger extends AbstractTrigger implements DisC
     protected Property<String> domainId;
     protected Property<String> region;
     protected Property<TemporaryCredentialsConfig> temporaryCredentials;
+
+    protected ProxyConfiguration proxy;
     protected Property<String> endpointOverride;
     protected Property<String> endpointSuffix;
 

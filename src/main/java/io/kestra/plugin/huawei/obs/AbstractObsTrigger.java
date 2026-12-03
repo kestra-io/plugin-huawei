@@ -1,6 +1,7 @@
 package io.kestra.plugin.huawei.obs;
 
 import com.obs.services.ObsClient;
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.triggers.AbstractTrigger;
 import io.kestra.core.runners.RunContext;
@@ -23,7 +24,7 @@ import lombok.experimental.SuperBuilder;
  * supplied by {@link AbstractConnectionInterface} and {@link AbstractObsInterface}, exactly as for tasks.
  */
 @SuperBuilder
-@ToString(exclude = {"accessKeyId", "secretAccessKey", "securityToken", "temporaryCredentials"})
+@ToString(exclude = {"accessKeyId", "secretAccessKey", "securityToken", "temporaryCredentials", "proxy"})
 @EqualsAndHashCode
 @Getter
 @NoArgsConstructor
@@ -37,6 +38,8 @@ public abstract class AbstractObsTrigger extends AbstractTrigger
     protected Property<String> domainId;
     protected Property<String> region;
     protected Property<TemporaryCredentialsConfig> temporaryCredentials;
+
+    protected ProxyConfiguration proxy;
 
     protected Property<String> endpointOverride;
     protected Property<Boolean> pathStyleAccess;

@@ -1,5 +1,6 @@
 package io.kestra.plugin.huawei;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
@@ -82,6 +83,24 @@ public interface AbstractConnectionInterface {
     @PluginProperty(group = "connection")
     Property<TemporaryCredentialsConfig> getTemporaryCredentials();
 
+    @Schema(
+        title = "HTTP proxy",
+        description = """
+            Route the HTTP calls to Huawei Cloud through an HTTP proxy, including the inline
+            `temporaryCredentials` exchange and the SDK's project auto-discovery. Basic proxy
+            authentication is sent when both `username` and `password` are set.
+
+            Only HTTP proxies are supported: when `address` is set, `type` must be `HTTP` (the default
+            `DIRECT` and `SOCKS` are rejected), and `port` is required. Leaving `address` empty means
+            no proxy. An explicit `proxy` always wins; there is no non-proxy hosts list.
+
+            Not an HTTP transport, so not proxied: DMS Kafka ignores this property, and DMS RocketMQ and
+            `KooCLI` only use it for the JVM-side `temporaryCredentials` exchange.
+            """
+    )
+    @PluginProperty(group = "connection")
+    ProxyConfiguration getProxy();
+
     default AbstractConnection.HuaweiClientConfig huaweiClientConfig(final RunContext runContext) throws Exception {
         return huaweiClientConfig(runContext, null);
     }
@@ -96,20 +115,22 @@ public interface AbstractConnectionInterface {
         final String iamEndpointOverride
     ) throws Exception {
         var rRegion = runContext.render(this.getRegion()).as(String.class).orElse(null);
+        var rProxy = ConnectionUtils.resolveProxy(runContext, this.getProxy());
 
         var tempCredsProperty = this.getTemporaryCredentials();
         if (tempCredsProperty != null) {
             var tempCredsConfig = runContext.render(tempCredsProperty).as(TemporaryCredentialsConfig.class).orElse(null);
             if (tempCredsConfig != null) {
                 var temp = ConnectionUtils.exchangeForTemporaryCredentials(
-                    runContext, tempCredsConfig, rRegion, iamEndpointOverride);
+                    runContext, tempCredsConfig, rRegion, iamEndpointOverride, rProxy);
                 return new AbstractConnection.HuaweiClientConfig(
                     temp.accessKeyId(),
                     temp.secretAccessKey(),
                     temp.securityToken(),
                     runContext.render(this.getProjectId()).as(String.class).orElse(null),
                     runContext.render(this.getDomainId()).as(String.class).orElse(null),
-                    rRegion
+                    rRegion,
+                    rProxy
                 );
             }
         }
@@ -120,7 +141,8 @@ public interface AbstractConnectionInterface {
             runContext.render(this.getSecurityToken()).as(String.class).orElse(null),
             runContext.render(this.getProjectId()).as(String.class).orElse(null),
             runContext.render(this.getDomainId()).as(String.class).orElse(null),
-            rRegion
+            rRegion,
+            rProxy
         );
     }
 }

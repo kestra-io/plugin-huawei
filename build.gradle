@@ -179,8 +179,9 @@ dependencies {
     implementation("software.amazon.awssdk:dynamodb") {
         exclude group: "org.slf4j"
     }
-    // Lightweight synchronous HTTP client for the DynamoDB SDK; avoids pulling in Apache HttpClient.
-    implementation("software.amazon.awssdk:url-connection-client") {
+    // Pinned sync HTTP client for the DynamoDB SDK: unlike url-connection-client it answers a 407 on the
+    // HTTPS CONNECT with the proxy credentials, which authenticated-proxy support needs.
+    implementation("software.amazon.awssdk:apache-client") {
         exclude group: "org.slf4j"
     }
 }

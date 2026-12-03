@@ -79,7 +79,8 @@ class GetInstanceRouteProbeTest {
             System.getenv("DATAARTS_SECURITY_TOKEN"),
             projectId,
             null,
-            region
+            region,
+            null
         );
     }
 
@@ -95,7 +96,7 @@ class GetInstanceRouteProbeTest {
         // Control: instances/detail is verified-working and the only source of a real instance_id
         // (the console shows none, and it has no API of its own). A failure here means credentials,
         // workspace or signing are wrong, and nothing below would mean anything.
-        try (var client = DataArtsService.newHttpClient()) {
+        try (var client = DataArtsService.newHttpClient(null)) {
             var instances = DataArtsService.listInstancesFirstPage(client, config, endpoint, projectId, workspaceId, jobName, 10);
             var control = instances.stream().filter(i -> i.getInstanceId() != null).findFirst().orElse(null);
             if (control == null) {

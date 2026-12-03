@@ -52,6 +52,21 @@
 
 See [AGENTS.md](AGENTS.md) for the full, per-service list of tasks, triggers, and shared abstractions.
 
+## Running behind an authenticated HTTP proxy
+
+Every task and trigger takes an optional `proxy` property (`type: HTTP`, `address`, `port`, `username`, `password`), applied to every HTTP client the plugin builds: the Huawei Cloud SDK services, OBS, GeminiDB, DataArts, and the IAM calls behind `temporaryCredentials`.
+
+```yaml
+proxy:
+  type: HTTP
+  address: proxy.example.com
+  port: 3128
+  username: "{{ secret('PROXY_USER') }}"
+  password: "{{ secret('PROXY_PASSWORD') }}"
+```
+
+Only HTTP proxies are supported (`SOCKS` and the default `DIRECT` type are rejected when an `address` is set). DMS Kafka ignores the property, and DMS RocketMQ and `KooCLI` only use it for the `temporaryCredentials` exchange. See the [plugin doc](src/main/resources/doc/io.kestra.plugin.huawei.md) for details.
+
 ## Documentation
 * Full documentation can be found under: [kestra.io/docs](https://kestra.io/docs)
 * Documentation for developing a plugin is included in the [Plugin Developer Guide](https://kestra.io/docs/plugin-developer-guide/)

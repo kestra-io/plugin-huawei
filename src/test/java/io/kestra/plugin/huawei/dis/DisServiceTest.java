@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class DisServiceTest {
 
     private static AbstractConnection.HuaweiClientConfig config(String projectId, String region) {
-        return new AbstractConnection.HuaweiClientConfig("ak", "sk", null, projectId, null, region);
+        return new AbstractConnection.HuaweiClientConfig("ak", "sk", null, projectId, null, region, null);
     }
 
     @Test

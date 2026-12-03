@@ -1,5 +1,6 @@
 package io.kestra.plugin.huawei.iam;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -21,7 +22,7 @@ import lombok.experimental.SuperBuilder;
 import java.time.Instant;
 
 @SuperBuilder
-@ToString(exclude = {"token", "password", "domainName"})
+@ToString(exclude = {"token", "password", "domainName", "proxy"})
 @EqualsAndHashCode
 @Getter
 @NoArgsConstructor
@@ -257,6 +258,17 @@ public class GetTemporaryCredentials extends Task implements RunnableTask<GetTem
     @Builder.Default
     private Property<String> endpointSuffix = Property.ofValue("myhuaweicloud.com");
 
+    @Schema(
+        title = "HTTP proxy",
+        description = """
+            Route the IAM calls (password login and STS exchange) through an HTTP proxy. Only HTTP
+            proxies are supported: when `address` is set, `type` must be `HTTP`, and `port` is required.
+            Basic proxy authentication is sent when both `username` and `password` are set.
+            """
+    )
+    @PluginProperty(group = "connection")
+    private ProxyConfiguration proxy;
+
     @Override
     public Output run(RunContext runContext) throws Exception {
         return run(runContext, null);
@@ -281,7 +293,8 @@ public class GetTemporaryCredentials extends Task implements RunnableTask<GetTem
             .endpointSuffix(endpointSuffix)
             .build();
 
-        var temp = ConnectionUtils.exchangeForTemporaryCredentials(runContext, config, rRegion, endpointOverride);
+        var temp = ConnectionUtils.exchangeForTemporaryCredentials(
+            runContext, config, rRegion, endpointOverride, ConnectionUtils.resolveProxy(runContext, proxy));
 
         return Output.builder()
             .accessKeyId(temp.accessKeyId())
