@@ -35,6 +35,8 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import java.util.concurrent.Executors;
+import java.net.ServerSocket;
 
 /**
  * Proxy behaviour of the OkHttp transport. The routes/signing/encoding rules themselves are covered by
@@ -143,7 +145,7 @@ class DataArtsProxyTest {
                     """.formatted(RUN_NAME))));
         var stopRequest = startsWith("POST http://localhost:" + wireMock.port() + SUPPLEMENT_PATH + "/" + RUN_NAME + "/stop");
 
-        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        var executor = Executors.newSingleThreadExecutor();
         try (var proxy = new TestProxy()) {
             var task = start("http://localhost:" + wireMock.port(), proxy.configuration()).build();
             var running = executor.submit(() -> task.run(runContextFactory.of(Collections.emptyMap())));
@@ -205,7 +207,7 @@ class DataArtsProxyTest {
     @Test
     void unreachableProxy_errorNamesTheProxyAddress() throws Exception {
         int deadPort;
-        try (var socket = new java.net.ServerSocket(0)) {
+        try (var socket = new ServerSocket(0)) {
             deadPort = socket.getLocalPort();
         }
         var proxy = ProxyConfiguration.builder()

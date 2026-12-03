@@ -169,10 +169,7 @@ public class Upload extends AbstractObsObject implements RunnableTask<Upload.Out
                 meta.setObjectStorageClass(rStorageClass);
             }
 
-            // Behind an authenticated proxy on plain HTTP, the OBS SDK sends the credentials only after a 407 and
-            // must then replay the body, which it can only do for a file-backed stream (it rewinds the channel);
-            // any other stream is replayable up to a small buffer, then fails with "UnRepeatable". So the file is
-            // staged on disk only when a proxy is configured — otherwise the storage stream is sent directly.
+            // The OBS SDK replays the body after a proxy 407 only from a file-backed stream, so stage it on disk when proxied.
             var staged = ConnectionUtils.resolveProxy(runContext, getProxy()) != null
                 ? runContext.workingDir().createTempFile()
                 : null;

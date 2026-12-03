@@ -16,6 +16,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
+import org.apache.http.conn.ConnectTimeoutException;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
@@ -31,7 +32,10 @@ import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
 import java.io.BufferedOutputStream;
 import java.io.FileOutputStream;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -196,6 +200,8 @@ public abstract class AbstractGeminiDb extends AbstractConnection {
 
         var rRegion = (config.region() != null && !config.region().isBlank()) ? config.region() : DEFAULT_SIGNING_REGION;
 
+        var tunnelled = "https".equalsIgnoreCase(endpointUri.getScheme());
+
         return DynamoDbClient.builder()
             .endpointOverride(endpointUri)
             .credentialsProvider(StaticCredentialsProvider.create(credentials))
@@ -203,17 +209,14 @@ public abstract class AbstractGeminiDb extends AbstractConnection {
             .httpClientBuilder(httpClientBuilder(config.proxy()))
             .overrideConfiguration(o -> {
                 if (config.proxy() != null) {
-                    o.addExecutionInterceptor(new ProxyErrorInterceptor(config.proxy()));
+                    o.addExecutionInterceptor(new ProxyErrorInterceptor(config.proxy(), tunnelled));
                 }
             })
             .build();
     }
 
-    // Names the proxy (never its password) in the failures only a proxy adds: wrong credentials (HTTP 407, which
-    // the SDK otherwise reports as a bare service error), an unreachable proxy, and a refused CONNECT tunnel.
-    // Any other client-side failure (read timeout, connection reset by the instance, TLS error behind a
-    // working proxy) is returned untouched so it is not misattributed to the proxy.
-    private record ProxyErrorInterceptor(HuaweiProxy proxy) implements ExecutionInterceptor {
+    // Names the proxy (never its password) in the failures only a proxy adds; any other client-side failure is returned untouched.
+    private record ProxyErrorInterceptor(HuaweiProxy proxy, boolean tunnelled) implements ExecutionInterceptor {
         @Override
         public Throwable modifyException(final Context.FailedExecution context, final ExecutionAttributes executionAttributes) {
             var failure = context.exception();
@@ -224,6 +227,16 @@ public abstract class AbstractGeminiDb extends AbstractConnection {
                         "check proxy.username and proxy.password")
                     .build();
             }
+            // Apache hands a refused CONNECT back as the proxy's own response, so it reaches us as a service error with
+            // no error code in its (empty) body; a real instance error always carries one.
+            if (tunnelled && failure instanceof AwsServiceException service && service.statusCode() >= 400
+                && (service.awsErrorDetails() == null || service.awsErrorDetails().errorCode() == null)) {
+                return service.toBuilder()
+                    .message("Request through HTTP proxy " + proxy.address() + " failed with HTTP " + service.statusCode() +
+                        " and no GeminiDB error — the proxy may have refused the CONNECT tunnel (check its ACL): " +
+                        service.getMessage())
+                    .build();
+            }
             if (failure instanceof SdkClientException && isProxyFailure(failure)) {
                 return SdkClientException.create(
                     "Request failed through HTTP proxy " + proxy.address() + " — check that the proxy is " +
@@ -232,20 +245,13 @@ public abstract class AbstractGeminiDb extends AbstractConnection {
             return failure;
         }
 
-        // The client only ever opens a socket to the proxy, so a connect-phase failure is a proxy failure by
-        // construction; a refused CONNECT surfaces as Apache's TunnelRefusedException / "Unable to tunnel".
-        // Matched by class name because the Apache HTTP client types are not on the compile classpath.
+        // The client only ever opens a socket to the proxy, so a connect-phase failure is a proxy failure by construction.
         private static boolean isProxyFailure(final Throwable failure) {
             for (var cause = failure; cause != null; cause = cause.getCause()) {
-                if (cause instanceof java.net.ConnectException
-                    || cause instanceof java.net.NoRouteToHostException
-                    || cause instanceof java.net.UnknownHostException) {
-                    return true;
-                }
-                var name = cause.getClass().getName();
-                if (name.equals("org.apache.http.conn.ConnectTimeoutException")
-                    || name.equals("org.apache.http.impl.execchain.TunnelRefusedException")
-                    || (cause.getMessage() != null && cause.getMessage().contains("Unable to tunnel through proxy"))) {
+                if (cause instanceof ConnectException
+                    || cause instanceof NoRouteToHostException
+                    || cause instanceof UnknownHostException
+                    || cause instanceof ConnectTimeoutException) {
                     return true;
                 }
             }
@@ -253,9 +259,7 @@ public abstract class AbstractGeminiDb extends AbstractConnection {
         }
     }
 
-    // The Apache transport is pinned explicitly (rather than discovered through the SPI) because it
-    // answers a 407 on the HTTPS CONNECT with the proxy credentials, which HttpURLConnection never does.
-    // System-property/env proxies are disabled so an explicit `proxy` is the only source of truth.
+    // Pinned (not SPI-discovered): Apache answers a 407 on the HTTPS CONNECT, HttpURLConnection never does.
     private static ApacheHttpClient.Builder httpClientBuilder(final HuaweiProxy proxy) {
         var builder = ApacheHttpClient.builder();
         if (proxy != null) {

@@ -38,6 +38,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import io.kestra.core.models.tasks.common.FetchType;
 
 /**
  * Proves the {@code proxy} property reaches the SDK client of every Huawei SDK service (CES has its own
@@ -81,7 +82,7 @@ class SdkProxyTest {
             Map.entry("dli", (ep, px) -> Query.builder()
                 .accessKeyId(p("FAKEACCESSKEY0001")).secretAccessKey(p("fakeSecretKey0001fakeSecretKey001"))
                 .projectId(p(PROJECT_ID)).region(p("cn-north-4")).endpointOverride(p(ep)).proxy(px)
-                .sql(p("SELECT 1")).fetchType(Property.ofValue(io.kestra.core.models.tasks.common.FetchType.NONE)).build()),
+                .sql(p("SELECT 1")).fetchType(Property.ofValue(FetchType.NONE)).build()),
             Map.entry("eventgrid", (ep, px) -> PutEvents.builder()
                 .accessKeyId(p("FAKEACCESSKEY0001")).secretAccessKey(p("fakeSecretKey0001fakeSecretKey001"))
                 .projectId(p(PROJECT_ID)).region(p("cn-north-4")).endpointOverride(p(ep)).proxy(px)

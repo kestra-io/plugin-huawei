@@ -24,8 +24,12 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import com.github.tomakehurst.wiremock.client.WireMock;
+import java.util.Arrays;
+import java.util.Random;
 
 /** Runs without an OBS/RustFS server: WireMock plays OBS, and the proxy sits in front of it. */
 @KestraTest
@@ -115,8 +119,8 @@ class ObsProxyTest {
     @Test
     void upload_largeFile_throughAuthenticatedProxy_bodyIsReplayedAfter407() throws Exception {
         var bytes = new byte[2 * 1024 * 1024];
-        new java.util.Random(7).nextBytes(bytes);
-        wireMock.stubFor(com.github.tomakehurst.wiremock.client.WireMock.put(urlPathEqualTo("/" + BUCKET + "/big.bin"))
+        new Random(7).nextBytes(bytes);
+        wireMock.stubFor(WireMock.put(urlPathEqualTo("/" + BUCKET + "/big.bin"))
             .willReturn(aResponse().withStatus(200).withHeader("ETag", "\"abc\"")));
 
         var runContext = runContextFactory.of(Collections.emptyMap());
@@ -139,8 +143,8 @@ class ObsProxyTest {
             assertThat(proxy.rejections(), hasSize(1));
             assertThat(proxy.accepted(), hasItem(startsWith("PUT http://localhost:" + wireMock.port() + "/" + BUCKET + "/big.bin")));
         }
-        var received = wireMock.findAll(com.github.tomakehurst.wiremock.client.WireMock.putRequestedFor(urlPathEqualTo("/" + BUCKET + "/big.bin")));
+        var received = wireMock.findAll(WireMock.putRequestedFor(urlPathEqualTo("/" + BUCKET + "/big.bin")));
         assertThat(received, hasSize(1));
-        assertThat(java.util.Arrays.equals(received.getFirst().getBody(), bytes), org.hamcrest.Matchers.is(true));
+        assertThat(Arrays.equals(received.getFirst().getBody(), bytes), is(true));
     }
 }

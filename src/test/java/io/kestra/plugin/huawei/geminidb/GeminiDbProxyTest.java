@@ -1,7 +1,9 @@
 package io.kestra.plugin.huawei.geminidb;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.github.tomakehurst.wiremock.http.Fault;
 import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.utils.IdUtils;
@@ -10,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
+import java.net.Proxy;
+import java.net.ServerSocket;
 import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -82,11 +86,11 @@ class GeminiDbProxyTest extends AbstractGeminiDbTest {
     @Test
     void getItem_withUnreachableProxy_namesTheProxy() throws Exception {
         int deadPort;
-        try (var socket = new java.net.ServerSocket(0)) {
+        try (var socket = new ServerSocket(0)) {
             deadPort = socket.getLocalPort();
         }
         var proxy = ProxyConfiguration.builder()
-            .type(Property.ofValue(java.net.Proxy.Type.HTTP))
+            .type(Property.ofValue(Proxy.Type.HTTP))
             .address(Property.ofValue("localhost"))
             .port(Property.ofValue(deadPort))
             .build();
@@ -106,9 +110,9 @@ class GeminiDbProxyTest extends AbstractGeminiDbTest {
     void getItem_nonProxyClientFailure_isNotAttributedToTheProxy() throws Exception {
         var origin = new WireMockServer(WireMockConfiguration.wireMockConfig().dynamicPort());
         origin.start();
-        origin.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(com.github.tomakehurst.wiremock.client.WireMock.anyUrl())
-            .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse()
-                .withFault(com.github.tomakehurst.wiremock.http.Fault.CONNECTION_RESET_BY_PEER)));
+        origin.stubFor(WireMock.post(WireMock.anyUrl())
+            .willReturn(WireMock.aResponse()
+                .withFault(Fault.CONNECTION_RESET_BY_PEER)));
         try (var proxy = new TestProxy()) {
             var task = applyGeminiDbConfig(GetItem.builder())
                 .endpoint(Property.ofValue("http://localhost:" + origin.port()))
@@ -122,6 +126,23 @@ class GeminiDbProxyTest extends AbstractGeminiDbTest {
             assertThat(String.valueOf(ex.getMessage()), not(containsString("HTTP proxy")));
         } finally {
             origin.stop();
+        }
+    }
+
+    // A proxy refusing the CONNECT (e.g. a Squid ACL) must be named, not surfaced as a bare service error.
+    @Test
+    void httpsEndpoint_connectRefusedByProxy_namesTheProxy() throws Exception {
+        try (var proxy = new TestProxy().refuseConnectWith(403)) {
+            var task = applyGeminiDbConfig(GetItem.builder())
+                .endpoint(Property.ofValue("https://localhost:9"))
+                .key(Property.ofValue(Map.of("id", IdUtils.create())))
+                .proxy(proxy.configuration())
+                .build();
+
+            var ex = assertThrows(Exception.class, () -> task.run(runContextFactory.of(Collections.emptyMap())));
+
+            assertThat(ex.getMessage(), containsString("HTTP proxy localhost:" + proxy.port()));
+            assertThat(ex.getMessage(), containsString("403"));
         }
     }
 

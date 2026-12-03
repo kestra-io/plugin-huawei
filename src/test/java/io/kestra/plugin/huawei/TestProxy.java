@@ -48,6 +48,7 @@ public final class TestProxy implements AutoCloseable {
     private final List<String> accepted = new CopyOnWriteArrayList<>();
     private final List<String> rejections = new CopyOnWriteArrayList<>();
     private final List<Socket> sockets = new CopyOnWriteArrayList<>();
+    private volatile int connectRefusalStatus;
 
     public TestProxy() throws IOException {
         this(USERNAME, PASSWORD);
@@ -72,6 +73,12 @@ public final class TestProxy implements AutoCloseable {
     /** Request lines answered with 407. */
     public List<String> rejections() {
         return Collections.unmodifiableList(rejections);
+    }
+
+    /** Answers every authenticated {@code CONNECT} with this status instead of opening a tunnel (e.g. an ACL denial). */
+    public TestProxy refuseConnectWith(int status) {
+        this.connectRefusalStatus = status;
+        return this;
     }
 
     public ProxyConfiguration configuration() {
@@ -132,6 +139,12 @@ public final class TestProxy implements AutoCloseable {
 
                 var parts = requestLine.split(" ");
                 accepted.add(parts[0] + " " + parts[1]);
+                if ("CONNECT".equals(parts[0]) && connectRefusalStatus != 0) {
+                    out.write(("HTTP/1.1 " + connectRefusalStatus + " Refused\r\nContent-Length: 0\r\n\r\n")
+                        .getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    return;
+                }
                 if ("CONNECT".equals(parts[0])) {
                     tunnel(client, in, out, parts[1]);
                 } else {
