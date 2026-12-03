@@ -6,6 +6,7 @@ import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
+import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.plugin.huawei.dis.Consume;
 import io.kestra.plugin.huawei.dis.PutRecords;
@@ -38,7 +39,6 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import io.kestra.core.models.tasks.common.FetchType;
 
 /**
  * Proves the {@code proxy} property reaches the SDK client of every Huawei SDK service (CES has its own

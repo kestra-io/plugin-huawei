@@ -18,8 +18,10 @@ import org.junit.jupiter.api.Timeout;
 
 import java.io.IOException;
 import java.net.Proxy;
+import java.net.ServerSocket;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -35,8 +37,6 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import java.util.concurrent.Executors;
-import java.net.ServerSocket;
 
 /**
  * Proxy behaviour of the OkHttp transport. The routes/signing/encoding rules themselves are covered by

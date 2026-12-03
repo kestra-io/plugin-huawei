@@ -227,8 +227,7 @@ public abstract class AbstractGeminiDb extends AbstractConnection {
                         "check proxy.username and proxy.password")
                     .build();
             }
-            // Apache hands a refused CONNECT back as the proxy's own response, so it reaches us as a service error with
-            // no error code in its (empty) body; a real instance error always carries one.
+            // Apache returns a refused CONNECT as the proxy's own response: a service error with no error code
             if (tunnelled && failure instanceof AwsServiceException service && service.statusCode() >= 400
                 && (service.awsErrorDetails() == null || service.awsErrorDetails().errorCode() == null)) {
                 return service.toBuilder()

@@ -447,6 +447,7 @@ plugin-huawei/
 │       └── Upload.java
 ├── src/test/java/io/kestra/plugin/huawei/
 │   ├── ConnectionUtilsProxyTest.java
+│   ├── SdkProxyTest.java
 │   ├── TestProxy.java
 │   ├── dataarts/
 │   │   ├── DataArtsProxyTest.java
@@ -522,6 +523,7 @@ plugin-huawei/
 │       ├── DownloadTest.java
 │       ├── DownloadsTest.java
 │       ├── ListTest.java
+│       ├── ObsProxyBodyTest.java
 │       ├── ObsProxyTest.java
 │       ├── ObsUtilsTest.java
 │       ├── TriggerTest.java

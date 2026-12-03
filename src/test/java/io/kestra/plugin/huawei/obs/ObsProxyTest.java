@@ -1,6 +1,7 @@
 package io.kestra.plugin.huawei.obs;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
@@ -14,7 +15,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.Timeout;
 
+import java.io.ByteArrayInputStream;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Random;
 import java.util.concurrent.TimeUnit;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
@@ -27,9 +31,6 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import com.github.tomakehurst.wiremock.client.WireMock;
-import java.util.Arrays;
-import java.util.Random;
 
 /** Runs without an OBS/RustFS server: WireMock plays OBS, and the proxy sits in front of it. */
 @KestraTest
@@ -124,7 +125,7 @@ class ObsProxyTest {
             .willReturn(aResponse().withStatus(200).withHeader("ETag", "\"abc\"")));
 
         var runContext = runContextFactory.of(Collections.emptyMap());
-        var uri = runContext.storage().putFile(new java.io.ByteArrayInputStream(bytes), "big.bin");
+        var uri = runContext.storage().putFile(new ByteArrayInputStream(bytes), "big.bin");
 
         try (var proxy = new TestProxy()) {
             Upload.builder()
