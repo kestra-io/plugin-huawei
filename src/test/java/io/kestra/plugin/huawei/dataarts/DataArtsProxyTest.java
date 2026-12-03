@@ -130,6 +130,40 @@ class DataArtsProxyTest {
         }
     }
 
+    // kill() builds its own client for the best-effort stop, so it must go through the proxy as well.
+    @Test
+    void startJobRun_kill_stopsTheRunThroughTheProxy() throws Exception {
+        wireMock.stubFor(get(urlPathEqualTo(SUPPLEMENT_PATH))
+            .withQueryParam("name", WireMock.equalTo(RUN_NAME))
+            .willReturn(aResponse()
+                .withStatus(200)
+                .withHeader("Content-Type", "application/json")
+                .withBody("""
+                    {"total": 1, "rows": [{"name": "%s", "status": "RUNNING", "job_list": ["job"]}]}
+                    """.formatted(RUN_NAME))));
+        var stopRequest = startsWith("POST http://localhost:" + wireMock.port() + SUPPLEMENT_PATH + "/" + RUN_NAME + "/stop");
+
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try (var proxy = new TestProxy()) {
+            var task = start("http://localhost:" + wireMock.port(), proxy.configuration()).build();
+            var running = executor.submit(() -> task.run(runContextFactory.of(Collections.emptyMap())));
+
+            // the run is created and polled (RUNNING) once a GET went through the proxy
+            var deadline = System.currentTimeMillis() + 15_000;
+            while (proxy.accepted().stream().noneMatch(a -> a.startsWith("GET ")) && System.currentTimeMillis() < deadline) {
+                Thread.sleep(50);
+            }
+            assertThat(proxy.accepted(), hasItem(startsWith("GET ")));
+
+            task.kill();
+
+            assertThat(proxy.accepted(), hasItem(stopRequest));
+            running.cancel(true);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
     @Test
     void startJobRun_withoutProxy_doesNotUseOne() throws Exception {
         try (var proxy = new TestProxy()) {
@@ -198,7 +232,8 @@ class DataArtsProxyTest {
 
             assertThat(proxy.accepted(), hasItem("CONNECT localhost:" + wireMock.httpsPort()));
             assertThat(ex.getMessage(), containsString("through HTTP proxy localhost:" + proxy.port()));
-            assertThat(ex.getMessage(), not(containsString("407")));
+            // "HTTP 407" rather than "407": a random port number can contain the latter
+            assertThat(ex.getMessage(), not(containsString("HTTP 407")));
         }
     }
 }

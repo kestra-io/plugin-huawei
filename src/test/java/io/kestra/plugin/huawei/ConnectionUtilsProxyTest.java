@@ -100,6 +100,17 @@ class ConnectionUtilsProxyTest {
     }
 
     @Test
+    void addressWithEmbeddedCredentials_isRejectedWithoutEchoingThePassword() {
+        for (var address : new String[] {"http://user:leaky-pass-42@proxy.internal:3128", "user:leaky-pass-42@proxy.internal"}) {
+            var ex = assertThrows(IllegalArgumentException.class,
+                () -> resolve(http().address(Property.ofValue(address)).build()));
+            assertThat(ex.getMessage(), containsString("bare host"));
+            assertThat(ex.getMessage(), not(containsString("leaky-pass-42")));
+            assertThat(ex.getMessage(), not(containsString("proxy.internal")));
+        }
+    }
+
+    @Test
     void halfSetCredentials_areRejected() {
         var onlyUser = assertThrows(IllegalArgumentException.class,
             () -> resolve(http().username(Property.ofValue("user")).build()));

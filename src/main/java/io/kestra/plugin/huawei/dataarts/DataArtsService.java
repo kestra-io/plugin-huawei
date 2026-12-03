@@ -69,10 +69,6 @@ public final class DataArtsService {
     private DataArtsService() {
     }
 
-    public static DataArtsHttpClient newHttpClient() {
-        return newHttpClient(null);
-    }
-
     public static DataArtsHttpClient newHttpClient(@Nullable HuaweiProxy proxy) {
         return new DataArtsHttpClient(proxy);
     }

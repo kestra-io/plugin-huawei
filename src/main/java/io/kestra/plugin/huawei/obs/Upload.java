@@ -11,7 +11,7 @@ import io.kestra.core.models.executions.metrics.Counter;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
-import io.kestra.plugin.huawei.obs.AbstractObsObject;
+import io.kestra.plugin.huawei.ConnectionUtils;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
@@ -22,7 +22,6 @@ import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
 import java.io.FileInputStream;
-import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
@@ -170,27 +169,37 @@ public class Upload extends AbstractObsObject implements RunnableTask<Upload.Out
                 meta.setObjectStorageClass(rStorageClass);
             }
 
-            // Staged on disk and sent as a FileInputStream: the OBS SDK can only replay a file-backed body (by
-            // rewinding the channel). Any other stream is replayable only up to a small buffer, so a request
-            // that must be retried after a proxy 407 (plain HTTP, credentials sent after the challenge) fails
-            // with "UnRepeatable".
-            var tmp = runContext.workingDir().createTempFile();
-            try (var storageIn = runContext.storage().getFile(fileUri)) {
-                Files.copy(storageIn, tmp, StandardCopyOption.REPLACE_EXISTING);
-            }
+            // Behind an authenticated proxy on plain HTTP, the OBS SDK sends the credentials only after a 407 and
+            // must then replay the body, which it can only do for a file-backed stream (it rewinds the channel);
+            // any other stream is replayable up to a small buffer, then fails with "UnRepeatable". So the file is
+            // staged on disk only when a proxy is configured — otherwise the storage stream is sent directly.
+            var staged = ConnectionUtils.resolveProxy(runContext, getProxy()) != null
+                ? runContext.workingDir().createTempFile()
+                : null;
+            try {
+                if (staged != null) {
+                    try (var storageIn = runContext.storage().getFile(fileUri)) {
+                        Files.copy(storageIn, staged, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                }
 
-            try (InputStream in = new FileInputStream(tmp.toFile())) {
-                var req = new PutObjectRequest(rBucket, rKey, in);
-                req.setMetadata(meta);
-                var result = obs.putObject(req);
-                runContext.logger().debug("Upload complete, ETag={}", result.getEtag());
-                runContext.metric(Counter.of("file.size", fileSize));
-                return Output.builder()
-                    .bucket(rBucket)
-                    .key(rKey)
-                    .eTag(result.getEtag())
-                    .versionId(result.getVersionId())
-                    .build();
+                try (var in = staged != null ? new FileInputStream(staged.toFile()) : runContext.storage().getFile(fileUri)) {
+                    var req = new PutObjectRequest(rBucket, rKey, in);
+                    req.setMetadata(meta);
+                    var result = obs.putObject(req);
+                    runContext.logger().debug("Upload complete, ETag={}", result.getEtag());
+                    runContext.metric(Counter.of("file.size", fileSize));
+                    return Output.builder()
+                        .bucket(rBucket)
+                        .key(rKey)
+                        .eTag(result.getEtag())
+                        .versionId(result.getVersionId())
+                        .build();
+                }
+            } finally {
+                if (staged != null) {
+                    Files.deleteIfExists(staged);
+                }
             }
         }
     }

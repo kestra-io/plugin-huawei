@@ -9,7 +9,9 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Random;
 import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -30,7 +32,7 @@ class ObsProxyBodyTest extends AbstractObsTest {
     void upload_largeFile_throughAuthenticatedProxy_objectExists() throws Exception {
         // larger than the SDK's replay buffer, so only a file-backed body can be re-sent after the 407
         var bytes = new byte[5 * 1024 * 1024];
-        new java.util.Random(42).nextBytes(bytes);
+        new Random(42).nextBytes(bytes);
         var key = key(IdUtils.create() + "/big.bin");
 
         var runContext = runContextFactory.of(Collections.emptyMap());
@@ -51,7 +53,7 @@ class ObsProxyBodyTest extends AbstractObsTest {
 
         var actual = rawClient.getObject(testBucket, key).getObjectContent().readAllBytes();
         assertThat(actual.length, equalTo(bytes.length));
-        assertThat(java.util.Arrays.equals(actual, bytes), is(true));
+        assertThat(Arrays.equals(actual, bytes), is(true));
     }
 
     @Test

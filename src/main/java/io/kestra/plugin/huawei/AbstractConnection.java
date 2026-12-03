@@ -2,8 +2,8 @@ package io.kestra.plugin.huawei;
 
 import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.property.Property;
-import io.kestra.plugin.huawei.ConnectionUtils.HuaweiProxy;
 import io.kestra.core.models.tasks.Task;
+import io.kestra.plugin.huawei.ConnectionUtils.HuaweiProxy;
 import jakarta.annotation.Nullable;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -47,17 +47,6 @@ public abstract class AbstractConnection extends Task implements AbstractConnect
         @Nullable String region,
         @Nullable HuaweiProxy proxy
     ) {
-        public HuaweiClientConfig(
-            @Nullable String accessKeyId,
-            @Nullable String secretAccessKey,
-            @Nullable String securityToken,
-            @Nullable String projectId,
-            @Nullable String domainId,
-            @Nullable String region
-        ) {
-            this(accessKeyId, secretAccessKey, securityToken, projectId, domainId, region, null);
-        }
-
         @Override
         public String toString() {
             return "HuaweiClientConfig[" +

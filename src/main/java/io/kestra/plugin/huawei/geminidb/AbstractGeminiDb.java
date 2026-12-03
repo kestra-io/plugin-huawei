@@ -17,12 +17,12 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.interceptor.Context;
 import software.amazon.awssdk.core.interceptor.ExecutionAttributes;
 import software.amazon.awssdk.core.interceptor.ExecutionInterceptor;
-import software.amazon.awssdk.awscore.exception.AwsServiceException;
-import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.http.apache.ApacheHttpClient;
 import software.amazon.awssdk.http.apache.ProxyConfiguration;
 import software.amazon.awssdk.regions.Region;
@@ -209,8 +209,10 @@ public abstract class AbstractGeminiDb extends AbstractConnection {
             .build();
     }
 
-    // Names the proxy (never its password) in the two failures a proxy adds: wrong credentials (HTTP 407, which
-    // the SDK otherwise reports as a bare service error) and an unreachable proxy or broken tunnel.
+    // Names the proxy (never its password) in the failures only a proxy adds: wrong credentials (HTTP 407, which
+    // the SDK otherwise reports as a bare service error), an unreachable proxy, and a refused CONNECT tunnel.
+    // Any other client-side failure (read timeout, connection reset by the instance, TLS error behind a
+    // working proxy) is returned untouched so it is not misattributed to the proxy.
     private record ProxyErrorInterceptor(HuaweiProxy proxy) implements ExecutionInterceptor {
         @Override
         public Throwable modifyException(final Context.FailedExecution context, final ExecutionAttributes executionAttributes) {
@@ -222,12 +224,32 @@ public abstract class AbstractGeminiDb extends AbstractConnection {
                         "check proxy.username and proxy.password")
                     .build();
             }
-            if (failure instanceof SdkClientException) {
+            if (failure instanceof SdkClientException && isProxyFailure(failure)) {
                 return SdkClientException.create(
                     "Request failed through HTTP proxy " + proxy.address() + " — check that the proxy is " +
                         "reachable and `proxy.address`/`proxy.port` are correct: " + failure.getMessage(), failure);
             }
             return failure;
+        }
+
+        // The client only ever opens a socket to the proxy, so a connect-phase failure is a proxy failure by
+        // construction; a refused CONNECT surfaces as Apache's TunnelRefusedException / "Unable to tunnel".
+        // Matched by class name because the Apache HTTP client types are not on the compile classpath.
+        private static boolean isProxyFailure(final Throwable failure) {
+            for (var cause = failure; cause != null; cause = cause.getCause()) {
+                if (cause instanceof java.net.ConnectException
+                    || cause instanceof java.net.NoRouteToHostException
+                    || cause instanceof java.net.UnknownHostException) {
+                    return true;
+                }
+                var name = cause.getClass().getName();
+                if (name.equals("org.apache.http.conn.ConnectTimeoutException")
+                    || name.equals("org.apache.http.impl.execchain.TunnelRefusedException")
+                    || (cause.getMessage() != null && cause.getMessage().contains("Unable to tunnel through proxy"))) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 

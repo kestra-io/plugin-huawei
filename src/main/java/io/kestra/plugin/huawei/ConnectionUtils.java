@@ -4,6 +4,7 @@ import com.huaweicloud.sdk.core.auth.BasicCredentials;
 import com.huaweicloud.sdk.core.auth.GlobalCredentials;
 import com.huaweicloud.sdk.core.exception.SdkException;
 import com.huaweicloud.sdk.core.exception.ServiceResponseException;
+import com.huaweicloud.sdk.core.http.HttpConfig;
 import com.huaweicloud.sdk.iam.v3.IAMCredentials;
 import com.huaweicloud.sdk.iam.v3.IamClient;
 import com.huaweicloud.sdk.iam.v3.model.AuthScope;
@@ -22,7 +23,6 @@ import com.huaweicloud.sdk.iam.v3.model.PwdPasswordUserDomain;
 import com.huaweicloud.sdk.iam.v3.model.TokenAuth;
 import com.huaweicloud.sdk.iam.v3.model.TokenAuthIdentity;
 import com.huaweicloud.sdk.iam.v3.region.IamRegion;
-import com.huaweicloud.sdk.core.http.HttpConfig;
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.runners.RunContext;
@@ -105,10 +105,13 @@ public final class ConnectionUtils {
         if (rAddress.isEmpty()) {
             return null;
         }
-        if (rAddress.get().contains("://") || rAddress.get().contains("/")) {
+        // The raw value is deliberately never echoed: an address like `user:pass@proxy` or
+        // `http://user:pass@proxy:3128` carries a password, and the message ends up in logs and the UI.
+        if (rAddress.get().contains("@") || rAddress.get().contains("/")) {
             throw new IllegalArgumentException(
-                "proxy.address must be a bare host name or IP (e.g. proxy.example.com), not a URL — got '" +
-                    rAddress.get() + "'; set the scheme through proxy.type and the port through proxy.port");
+                "proxy.address must be a bare host name or IP (e.g. proxy.example.com) — without a scheme, " +
+                    "credentials ('user:pass@') or a path; set the scheme through proxy.type, the port " +
+                    "through proxy.port and the credentials through proxy.username/proxy.password");
         }
 
         var rType = runContext.render(proxy.getType()).as(Proxy.Type.class).orElse(Proxy.Type.DIRECT);
@@ -163,19 +166,8 @@ public final class ConnectionUtils {
      * @param region           rendered region identifier (e.g. {@code eu-west-101})
      * @param endpointOverride optional IAM endpoint override; {@code null} uses the production endpoint
      *                         derived from {@code region}
-     */
-    public static TemporaryCredentials exchangeForTemporaryCredentials(
-        RunContext runContext,
-        TemporaryCredentialsConfig config,
-        String region,
-        @Nullable String endpointOverride
-    ) throws Exception {
-        return exchangeForTemporaryCredentials(runContext, config, region, endpointOverride, null);
-    }
-
-    /**
-     * Same as the four-argument overload, routing both IAM calls (password login and STS exchange)
-     * through {@code proxy} when it is not {@code null}.
+     * @param proxy            when not {@code null}, routes both IAM calls (password login and STS
+     *                         exchange) through it
      */
     public static TemporaryCredentials exchangeForTemporaryCredentials(
         RunContext runContext,

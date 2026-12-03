@@ -100,6 +100,31 @@ class GeminiDbProxyTest extends AbstractGeminiDbTest {
         assertThat(ex.getMessage(), containsString("HTTP proxy localhost:" + deadPort));
     }
 
+    // A client-side failure that is not the proxy's doing (the instance drops the connection after a
+    // working, authenticated proxy forwarded the request) must keep its own message.
+    @Test
+    void getItem_nonProxyClientFailure_isNotAttributedToTheProxy() throws Exception {
+        var origin = new WireMockServer(WireMockConfiguration.wireMockConfig().dynamicPort());
+        origin.start();
+        origin.stubFor(com.github.tomakehurst.wiremock.client.WireMock.post(com.github.tomakehurst.wiremock.client.WireMock.anyUrl())
+            .willReturn(com.github.tomakehurst.wiremock.client.WireMock.aResponse()
+                .withFault(com.github.tomakehurst.wiremock.http.Fault.CONNECTION_RESET_BY_PEER)));
+        try (var proxy = new TestProxy()) {
+            var task = applyGeminiDbConfig(GetItem.builder())
+                .endpoint(Property.ofValue("http://localhost:" + origin.port()))
+                .key(Property.ofValue(Map.of("id", IdUtils.create())))
+                .proxy(proxy.configuration())
+                .build();
+
+            var ex = assertThrows(Exception.class, () -> task.run(runContextFactory.of(Collections.emptyMap())));
+
+            assertThat(proxy.accepted(), hasItem(startsWith("POST http://localhost:" + origin.port())));
+            assertThat(String.valueOf(ex.getMessage()), not(containsString("HTTP proxy")));
+        } finally {
+            origin.stop();
+        }
+    }
+
     // TLS verification fails after the tunnel is up (WireMock's self-signed certificate is not trusted),
     // so the assertion stops at the CONNECT: Apache must have answered the 407 on the tunnel itself,
     // which HttpURLConnection never does.
