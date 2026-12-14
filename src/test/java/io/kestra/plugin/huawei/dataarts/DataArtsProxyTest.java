@@ -7,6 +7,7 @@ import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContextFactory;
+import io.kestra.plugin.huawei.ConnectionUtils.HuaweiProxy;
 import io.kestra.plugin.huawei.TestProxy;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.AfterAll;
@@ -35,6 +36,7 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -237,5 +239,52 @@ class DataArtsProxyTest {
             // "HTTP 407" rather than "407": a random port number can contain the latter
             assertThat(ex.getMessage(), not(containsString("HTTP 407")));
         }
+    }
+
+    // On a CONNECT the authenticator used to return null, so OkHttp threw a generic "Failed to authenticate
+    // with proxy" that DataArts then reported as an unreachable endpoint.
+    @Test
+    void wrongProxyCredentials_onHttpsEndpoint_reportTheProxyCredentialsHint() throws Exception {
+        try (var proxy = new TestProxy()) {
+            var task = start("https://localhost:" + wireMock.httpsPort(), proxy.configuration(TestProxy.USERNAME, "wrong-pass-9999")).build();
+
+            var ex = assertThrows(IllegalStateException.class, () -> task.run(runContextFactory.of(Collections.emptyMap())));
+
+            assertThat(ex.getMessage(), containsString("localhost:" + proxy.port()));
+            assertThat(ex.getMessage(), containsString("HTTP 407"));
+            assertThat(ex.getMessage(), containsString("proxy.username and proxy.password"));
+            assertThat(ex.getMessage(), not(containsString("wrong-pass-9999")));
+            assertThat(proxy.accepted(), empty());
+        }
+    }
+
+    @Test
+    void authenticator_neverAnswersATargetChallengeInsideTheTlsTunnel() throws Exception {
+        var authenticator = DataArtsHttpClient.proxyAuthenticator(new HuaweiProxy("proxy.local", 3128, "user", "secret"));
+        var inner = new okhttp3.Request.Builder().url("https://example.com/x").build();
+
+        assertThat(authenticator.authenticate(null, challenge(inner)), nullValue());
+    }
+
+    @Test
+    void authenticator_answersConnectOnceThenFailsWithoutThePassword() throws Exception {
+        var authenticator = DataArtsHttpClient.proxyAuthenticator(new HuaweiProxy("proxy.local", 3128, "user", "secret"));
+        var connect = new okhttp3.Request.Builder().url("https://example.com/x").method("CONNECT", null).build();
+
+        var retry = authenticator.authenticate(null, challenge(connect));
+        assertThat(retry.header("Proxy-Authorization"), equalTo(okhttp3.Credentials.basic("user", "secret", java.nio.charset.StandardCharsets.UTF_8)));
+
+        var ex = assertThrows(IOException.class, () -> authenticator.authenticate(null, challenge(retry)));
+        assertThat(ex.getMessage(), containsString("proxy.local:3128"));
+        assertThat(ex.getMessage(), not(containsString("secret")));
+    }
+
+    private static okhttp3.Response challenge(okhttp3.Request request) {
+        return new okhttp3.Response.Builder()
+            .request(request)
+            .protocol(okhttp3.Protocol.HTTP_1_1)
+            .code(407)
+            .message("Proxy Authentication Required")
+            .build();
     }
 }

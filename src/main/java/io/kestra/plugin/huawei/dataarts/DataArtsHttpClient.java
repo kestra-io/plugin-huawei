@@ -2,6 +2,7 @@ package io.kestra.plugin.huawei.dataarts;
 
 import io.kestra.plugin.huawei.ConnectionUtils.HuaweiProxy;
 import jakarta.annotation.Nullable;
+import okhttp3.Authenticator;
 import okhttp3.Credentials;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -46,14 +47,11 @@ public final class DataArtsHttpClient implements AutoCloseable {
             .callTimeout(CALL_TIMEOUT);
 
         if (proxy != null) {
-            builder.proxy(new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(proxy.host(), proxy.port())));
+            // Resolved eagerly: an unresolved address lets OkHttp resolve the host itself and treat a tunnel
+            // auth failure as a route failure, retrying the next address and burying the error as suppressed.
+            builder.proxy(new Proxy(Proxy.Type.HTTP, new InetSocketAddress(proxy.host(), proxy.port())));
             if (proxy.username() != null) {
-                var credentials = Credentials.basic(proxy.username(), proxy.password(), StandardCharsets.UTF_8);
-                // Gives up after one rejected attempt so wrong credentials fail fast instead of looping.
-                builder.proxyAuthenticator((route, response) ->
-                    response.request().header("Proxy-Authorization") != null
-                        ? null
-                        : response.request().newBuilder().header("Proxy-Authorization", credentials).build());
+                builder.proxyAuthenticator(proxyAuthenticator(proxy));
             }
         }
         this.client = builder.build();
@@ -81,6 +79,63 @@ public final class DataArtsHttpClient implements AutoCloseable {
             }
             var responseBody = response.body();
             return new Response(response.code(), responseBody == null ? "" : responseBody.string());
+        } catch (ProxyCredentialsRejectedException e) {
+            throw proxyRejected(e);
+        } catch (IOException e) {
+            // OkHttp may wrap or suppress the authenticator's exception depending on the route handling.
+            var rejected = findRejection(e);
+            if (rejected != null) {
+                throw proxyRejected(rejected);
+            }
+            throw e;
+        }
+    }
+
+    private ProxyAuthenticationException proxyRejected(ProxyCredentialsRejectedException cause) {
+        return new ProxyAuthenticationException(cause.getMessage());
+    }
+
+    private static ProxyCredentialsRejectedException findRejection(Throwable t) {
+        for (var current = t; current != null; current = current.getCause()) {
+            if (current instanceof ProxyCredentialsRejectedException r) {
+                return r;
+            }
+            for (var suppressed : current.getSuppressed()) {
+                var found = findRejection(suppressed);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Answers proxy challenges only. On an HTTPS target, OkHttp also routes a 407 sent by the <em>target</em>
+     * inside the established TLS tunnel here; answering it would hand the proxy credentials to the target.
+     * A second challenge on the same request means the credentials were rejected: failing from the
+     * authenticator is what surfaces on a CONNECT, where returning {@code null} would only produce
+     * OkHttp's generic "Failed to authenticate with proxy" and no 407 response ever reaches the caller.
+     */
+    static Authenticator proxyAuthenticator(HuaweiProxy proxy) {
+        var credentials = Credentials.basic(proxy.username(), proxy.password(), StandardCharsets.UTF_8);
+        return (route, response) -> {
+            var request = response.request();
+            if (request.isHttps() && !"CONNECT".equals(request.method())) {
+                return null;
+            }
+            if (request.header("Proxy-Authorization") != null) {
+                throw new ProxyCredentialsRejectedException(proxy);
+            }
+            return request.newBuilder().header("Proxy-Authorization", credentials).build();
+        };
+    }
+
+    /** Thrown from the authenticator (which may only throw {@link IOException}); never carries the password. */
+    private static final class ProxyCredentialsRejectedException extends IOException {
+        ProxyCredentialsRejectedException(HuaweiProxy proxy) {
+            super("HTTP proxy " + proxy.address() + " rejected the proxy credentials (HTTP 407) — " +
+                "check proxy.username and proxy.password");
         }
     }
 
