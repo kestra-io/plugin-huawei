@@ -284,7 +284,7 @@ class DataArtsProxyTest {
     @Test
     void multiAddressProxyHost_wrongCredentials_onHttps_reportTheProxyCredentialsHint() throws Exception {
         try (var proxy = new TestProxy();
-             var client = new DataArtsHttpClient(new HuaweiProxy(MULTI_ADDRESS_HOST, proxy.port(), TestProxy.USERNAME, "wrong-pass-9999"), firstAddressDown())) {
+             var client = new DataArtsHttpClient(new HuaweiProxy(MULTI_ADDRESS_HOST, proxy.port(), TestProxy.USERNAME, "wrong-pass-9999"), builder -> builder.dns(firstAddressDown()))) {
             var ex = assertThrows(DataArtsHttpClient.ProxyAuthenticationException.class,
                 () -> client.send("GET", "https://localhost:" + wireMock.httpsPort() + SUPPLEMENT_PATH, Collections.emptyMap(), null));
 
@@ -298,7 +298,7 @@ class DataArtsProxyTest {
     @Test
     void multiAddressProxyHost_firstAddressDown_fallsBackToTheNextOne() throws Exception {
         try (var proxy = new TestProxy();
-             var client = new DataArtsHttpClient(new HuaweiProxy(MULTI_ADDRESS_HOST, proxy.port(), TestProxy.USERNAME, TestProxy.PASSWORD), firstAddressDown())) {
+             var client = new DataArtsHttpClient(new HuaweiProxy(MULTI_ADDRESS_HOST, proxy.port(), TestProxy.USERNAME, TestProxy.PASSWORD), builder -> builder.dns(firstAddressDown()))) {
             var response = client.send("GET", "http://localhost:" + wireMock.port() + SUPPLEMENT_PATH + "?name=" + RUN_NAME, Collections.emptyMap(), null);
 
             assertThat(response.statusCode(), equalTo(200));
@@ -314,7 +314,7 @@ class DataArtsProxyTest {
             .withHeader("Location", "https://localhost:" + wireMock.httpsPort() + "/leak")));
         try (var proxy = new TestProxy();
              var client = new DataArtsHttpClient(new HuaweiProxy("localhost", proxy.port(), TestProxy.USERNAME, TestProxy.PASSWORD),
-                 okhttp3.Dns.SYSTEM, DataArtsProxyTest::trustEverything)) {
+                 DataArtsProxyTest::trustEverything)) {
             var response = client.send("GET", "http://localhost:" + wireMock.port() + "/redirect", Collections.emptyMap(), null);
 
             assertThat(response.statusCode(), equalTo(302));
@@ -329,7 +329,7 @@ class DataArtsProxyTest {
         wireMock.stubFor(get(urlPathEqualTo("/target-407")).willReturn(aResponse().withStatus(407)));
         try (var proxy = new TestProxy();
              var client = new DataArtsHttpClient(new HuaweiProxy("localhost", proxy.port(), TestProxy.USERNAME, TestProxy.PASSWORD),
-                 okhttp3.Dns.SYSTEM, DataArtsProxyTest::trustEverything)) {
+                 DataArtsProxyTest::trustEverything)) {
             var response = client.send("GET", "https://localhost:" + wireMock.httpsPort() + "/target-407", Collections.emptyMap(), null);
 
             assertThat(response.statusCode(), equalTo(407));

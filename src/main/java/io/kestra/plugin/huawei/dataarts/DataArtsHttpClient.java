@@ -4,7 +4,6 @@ import io.kestra.plugin.huawei.ConnectionUtils.HuaweiProxy;
 import jakarta.annotation.Nullable;
 import okhttp3.Authenticator;
 import okhttp3.Credentials;
-import okhttp3.Dns;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -31,7 +30,6 @@ public final class DataArtsHttpClient implements AutoCloseable {
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration CALL_TIMEOUT = Duration.ofSeconds(30);
-    private static final int PROXY_AUTH_REQUIRED = 407;
     /** What OkHttp puts in the fake 407 it hands the authenticator before a CONNECT. */
     private static final String PREEMPTIVE_CHALLENGE = "OkHttp-Preemptive";
 
@@ -44,24 +42,17 @@ public final class DataArtsHttpClient implements AutoCloseable {
     private final HuaweiProxy proxy;
 
     DataArtsHttpClient(@Nullable HuaweiProxy proxy) {
-        this(proxy, Dns.SYSTEM, builder -> {
+        this(proxy, builder -> {
         });
     }
 
-    /** {@code dns} resolves the proxy host as well; only tests pass anything but {@link Dns#SYSTEM}. */
-    DataArtsHttpClient(@Nullable HuaweiProxy proxy, Dns dns) {
-        this(proxy, dns, builder -> {
-        });
-    }
-
-    /** {@code customizer} is a test seam (e.g. to trust WireMock's self-signed certificate). */
-    DataArtsHttpClient(@Nullable HuaweiProxy proxy, Dns dns, Consumer<OkHttpClient.Builder> customizer) {
+    /** {@code customizer} is a test seam (e.g. to trust WireMock's self-signed certificate or to stub {@code dns}). */
+    DataArtsHttpClient(@Nullable HuaweiProxy proxy, Consumer<OkHttpClient.Builder> customizer) {
         this.proxy = proxy;
 
         // Redirects are never followed: OkHttp copies Proxy-Authorization onto the follow-up request, so an
-        // http:// target redirecting to https:// would receive the proxy password. The API gateway never redirects.
+        // http:// target redirecting to https:// would receive the proxy password.
         var builder = new OkHttpClient.Builder()
-            .dns(dns)
             .followRedirects(false)
             .followSslRedirects(false)
             .connectTimeout(CONNECT_TIMEOUT)
@@ -70,7 +61,7 @@ public final class DataArtsHttpClient implements AutoCloseable {
         if (proxy != null) {
             // Unresolved on purpose: OkHttp then resolves the host itself and falls back to its other addresses
             // when one is down. A rejected credential on one route ends up as a suppressed exception of the
-            // first route's failure, which send() digs out (findRejection).
+            // first route's failure, which send() digs out (findChallenge).
             builder.proxy(new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(proxy.host(), proxy.port())));
             // Installed even without credentials, so a proxy that demands a login is reported as such instead of
             // as OkHttp's generic "Failed to authenticate with proxy".
@@ -81,9 +72,9 @@ public final class DataArtsHttpClient implements AutoCloseable {
     }
 
     /**
-     * Sends a request and returns the response whatever its status, except a proxy 407 on plain HTTP which is
-     * reported as a {@link ProxyAuthenticationException} naming the proxy. On HTTPS a 407 can only come from the
-     * target (the proxy's own is raised from the authenticator), so it is returned like any other status.
+     * Sends a request and returns the response whatever its status. A 407 from the proxy never gets here: the
+     * authenticator raises it, and it is reported as a {@link ProxyAuthenticationException} naming the proxy.
+     * On HTTPS a 407 that does reach the caller is the target's own, returned like any other status.
      */
     Response send(String method, String url, Map<String, String> headers, @Nullable String body) throws IOException {
         var request = new Request.Builder().url(url);
@@ -94,12 +85,8 @@ public final class DataArtsHttpClient implements AutoCloseable {
         var requestBody = body != null ? RequestBody.create(body, null)
             : ("GET".equals(method) ? null : RequestBody.create("", null));
         request.method(method, requestBody);
-        var built = request.build();
 
-        try (var response = client.newCall(built).execute()) {
-            if (response.code() == PROXY_AUTH_REQUIRED && proxy != null && !built.isHttps()) {
-                throw new ProxyAuthenticationException(challengeMessage(proxy));
-            }
+        try (var response = client.newCall(request.build()).execute()) {
             var responseBody = response.body();
             return new Response(response.code(), responseBody == null ? "" : responseBody.string());
         } catch (IOException e) {
