@@ -306,9 +306,92 @@ class DataArtsProxyTest {
         }
     }
 
+    // A 3xx is returned as-is: OkHttp would otherwise copy Proxy-Authorization onto the redirected request.
+    @Test
+    void redirectToHttps_isNotFollowed_andNeverLeaksTheProxyPassword() throws Exception {
+        wireMock.stubFor(get(urlPathEqualTo("/redirect")).willReturn(aResponse()
+            .withStatus(302)
+            .withHeader("Location", "https://localhost:" + wireMock.httpsPort() + "/leak")));
+        try (var proxy = new TestProxy();
+             var client = new DataArtsHttpClient(new HuaweiProxy("localhost", proxy.port(), TestProxy.USERNAME, TestProxy.PASSWORD),
+                 okhttp3.Dns.SYSTEM, DataArtsProxyTest::trustEverything)) {
+            var response = client.send("GET", "http://localhost:" + wireMock.port() + "/redirect", Collections.emptyMap(), null);
+
+            assertThat(response.statusCode(), equalTo(302));
+            assertThat(wireMock.findAll(com.github.tomakehurst.wiremock.matching.RequestPatternBuilder.allRequests().withHeader("Proxy-Authorization", WireMock.matching(".+"))), empty());
+            assertThat(wireMock.findAll(WireMock.getRequestedFor(urlPathEqualTo("/leak"))), empty());
+        }
+    }
+
+    // The target's own 407 inside the TLS tunnel is not a proxy failure.
+    @Test
+    void httpsTarget407_isReturnedAsAnOrdinaryResponse() throws Exception {
+        wireMock.stubFor(get(urlPathEqualTo("/target-407")).willReturn(aResponse().withStatus(407)));
+        try (var proxy = new TestProxy();
+             var client = new DataArtsHttpClient(new HuaweiProxy("localhost", proxy.port(), TestProxy.USERNAME, TestProxy.PASSWORD),
+                 okhttp3.Dns.SYSTEM, DataArtsProxyTest::trustEverything)) {
+            var response = client.send("GET", "https://localhost:" + wireMock.httpsPort() + "/target-407", Collections.emptyMap(), null);
+
+            assertThat(response.statusCode(), equalTo(407));
+            assertThat(proxy.accepted(), hasItem("CONNECT localhost:" + wireMock.httpsPort()));
+        }
+    }
+
+    @Test
+    void proxyRequiringAuth_withoutUsername_onHttp_saysAuthenticationIsRequired() throws Exception {
+        try (var proxy = new TestProxy();
+             var client = new DataArtsHttpClient(new HuaweiProxy("localhost", proxy.port(), null, null))) {
+            var ex = assertThrows(DataArtsHttpClient.ProxyAuthenticationException.class,
+                () -> client.send("GET", "http://localhost:" + wireMock.port() + SUPPLEMENT_PATH, Collections.emptyMap(), null));
+
+            assertThat(ex.getMessage(), containsString("localhost:" + proxy.port()));
+            assertThat(ex.getMessage(), containsString("requires authentication"));
+            assertThat(ex.getMessage(), containsString("proxy.username and proxy.password"));
+            assertThat(proxy.accepted(), empty());
+        }
+    }
+
+    @Test
+    void proxyRequiringAuth_withoutUsername_onHttps_saysAuthenticationIsRequired() throws Exception {
+        try (var proxy = new TestProxy();
+             var client = new DataArtsHttpClient(new HuaweiProxy("localhost", proxy.port(), null, null))) {
+            var ex = assertThrows(DataArtsHttpClient.ProxyAuthenticationException.class,
+                () -> client.send("GET", "https://localhost:" + wireMock.httpsPort() + SUPPLEMENT_PATH, Collections.emptyMap(), null));
+
+            assertThat(ex.getMessage(), containsString("localhost:" + proxy.port()));
+            assertThat(ex.getMessage(), containsString("requires authentication"));
+            assertThat(ex.getMessage(), not(containsString("Cannot reach")));
+            assertThat(proxy.accepted(), empty());
+        }
+    }
+
+    private static void trustEverything(okhttp3.OkHttpClient.Builder builder) {
+        try {
+            var trustManager = new javax.net.ssl.X509TrustManager() {
+                @Override
+                public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) {
+                }
+
+                @Override
+                public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) {
+                }
+
+                @Override
+                public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                    return new java.security.cert.X509Certificate[0];
+                }
+            };
+            var context = javax.net.ssl.SSLContext.getInstance("TLS");
+            context.init(null, new javax.net.ssl.TrustManager[]{trustManager}, null);
+            builder.sslSocketFactory(context.getSocketFactory(), trustManager).hostnameVerifier((host, session) -> true);
+        } catch (java.security.GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static final String MULTI_ADDRESS_HOST = "multi-address-proxy.test";
 
-    /** 127.0.0.2 refuses (TestProxy binds 127.0.0.1 only), 127.0.0.1 is the proxy. */
+    /** ::1 refuses, or is unreachable without IPv6, quickly on Linux and macOS (TestProxy binds 127.0.0.1 only); 127.0.0.1 is the proxy. */
     private static okhttp3.Dns firstAddressDown() {
         return hostname -> {
             if (!MULTI_ADDRESS_HOST.equals(hostname)) {
@@ -316,7 +399,7 @@ class DataArtsProxyTest {
             }
             try {
                 return java.util.List.of(
-                    java.net.InetAddress.getByAddress(hostname, new byte[]{127, 0, 0, 2}),
+                    java.net.InetAddress.getByAddress(hostname, new byte[]{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}),
                     java.net.InetAddress.getByAddress(hostname, new byte[]{127, 0, 0, 1}));
             } catch (java.net.UnknownHostException e) {
                 throw new IllegalStateException(e);
