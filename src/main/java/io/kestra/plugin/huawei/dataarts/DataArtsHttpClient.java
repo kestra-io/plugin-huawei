@@ -4,6 +4,7 @@ import io.kestra.plugin.huawei.ConnectionUtils.HuaweiProxy;
 import jakarta.annotation.Nullable;
 import okhttp3.Authenticator;
 import okhttp3.Credentials;
+import okhttp3.Dns;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -40,16 +41,23 @@ public final class DataArtsHttpClient implements AutoCloseable {
     private final HuaweiProxy proxy;
 
     DataArtsHttpClient(@Nullable HuaweiProxy proxy) {
+        this(proxy, Dns.SYSTEM);
+    }
+
+    /** {@code dns} resolves the proxy host as well; only tests pass anything but {@link Dns#SYSTEM}. */
+    DataArtsHttpClient(@Nullable HuaweiProxy proxy, Dns dns) {
         this.proxy = proxy;
 
         var builder = new OkHttpClient.Builder()
+            .dns(dns)
             .connectTimeout(CONNECT_TIMEOUT)
             .callTimeout(CALL_TIMEOUT);
 
         if (proxy != null) {
-            // Resolved eagerly: an unresolved address lets OkHttp resolve the host itself and treat a tunnel
-            // auth failure as a route failure, retrying the next address and burying the error as suppressed.
-            builder.proxy(new Proxy(Proxy.Type.HTTP, new InetSocketAddress(proxy.host(), proxy.port())));
+            // Unresolved on purpose: OkHttp then resolves the host itself and falls back to its other addresses
+            // when one is down. A rejected credential on one route ends up as a suppressed exception of the
+            // first route's failure, which send() digs out (findRejection).
+            builder.proxy(new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(proxy.host(), proxy.port())));
             if (proxy.username() != null) {
                 builder.proxyAuthenticator(proxyAuthenticator(proxy));
             }
@@ -82,7 +90,7 @@ public final class DataArtsHttpClient implements AutoCloseable {
         } catch (ProxyCredentialsRejectedException e) {
             throw proxyRejected(e);
         } catch (IOException e) {
-            // OkHttp may wrap or suppress the authenticator's exception depending on the route handling.
+            // On a multi-address proxy host OkHttp throws the first route's failure and suppresses the others.
             var rejected = findRejection(e);
             if (rejected != null) {
                 throw proxyRejected(rejected);

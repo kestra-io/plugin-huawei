@@ -279,6 +279,51 @@ class DataArtsProxyTest {
         assertThat(ex.getMessage(), not(containsString("secret")));
     }
 
+    // A proxy host with several addresses, the first one down: the auth failure on the second route must not be
+    // buried under the first route's connect error, and good credentials must still reach the second address.
+    @Test
+    void multiAddressProxyHost_wrongCredentials_onHttps_reportTheProxyCredentialsHint() throws Exception {
+        try (var proxy = new TestProxy();
+             var client = new DataArtsHttpClient(new HuaweiProxy(MULTI_ADDRESS_HOST, proxy.port(), TestProxy.USERNAME, "wrong-pass-9999"), firstAddressDown())) {
+            var ex = assertThrows(DataArtsHttpClient.ProxyAuthenticationException.class,
+                () -> client.send("GET", "https://localhost:" + wireMock.httpsPort() + SUPPLEMENT_PATH, Collections.emptyMap(), null));
+
+            assertThat(ex.getMessage(), containsString(MULTI_ADDRESS_HOST + ":" + proxy.port()));
+            assertThat(ex.getMessage(), containsString("proxy.username and proxy.password"));
+            assertThat(ex.getMessage(), not(containsString("wrong-pass-9999")));
+            assertThat(proxy.accepted(), empty());
+        }
+    }
+
+    @Test
+    void multiAddressProxyHost_firstAddressDown_fallsBackToTheNextOne() throws Exception {
+        try (var proxy = new TestProxy();
+             var client = new DataArtsHttpClient(new HuaweiProxy(MULTI_ADDRESS_HOST, proxy.port(), TestProxy.USERNAME, TestProxy.PASSWORD), firstAddressDown())) {
+            var response = client.send("GET", "http://localhost:" + wireMock.port() + SUPPLEMENT_PATH + "?name=" + RUN_NAME, Collections.emptyMap(), null);
+
+            assertThat(response.statusCode(), equalTo(200));
+            assertThat(proxy.accepted(), hasItem(startsWith("GET http://localhost:" + wireMock.port() + SUPPLEMENT_PATH)));
+        }
+    }
+
+    private static final String MULTI_ADDRESS_HOST = "multi-address-proxy.test";
+
+    /** 127.0.0.2 refuses (TestProxy binds 127.0.0.1 only), 127.0.0.1 is the proxy. */
+    private static okhttp3.Dns firstAddressDown() {
+        return hostname -> {
+            if (!MULTI_ADDRESS_HOST.equals(hostname)) {
+                return okhttp3.Dns.SYSTEM.lookup(hostname);
+            }
+            try {
+                return java.util.List.of(
+                    java.net.InetAddress.getByAddress(hostname, new byte[]{127, 0, 0, 2}),
+                    java.net.InetAddress.getByAddress(hostname, new byte[]{127, 0, 0, 1}));
+            } catch (java.net.UnknownHostException e) {
+                throw new IllegalStateException(e);
+            }
+        };
+    }
+
     private static okhttp3.Response challenge(okhttp3.Request request) {
         return new okhttp3.Response.Builder()
             .request(request)
