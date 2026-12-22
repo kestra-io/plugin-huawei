@@ -128,8 +128,8 @@ dependencies {
     implementation("com.huaweicloud.sdk:huaweicloud-sdk-iam") {
         exclude group: "org.slf4j"
     }
-    // SDK core — DataArts only needs its AKSKSigner (AK/SK request signing); the DLF job-lifecycle APIs
-    // are called directly via OkHttp. The full huaweicloud-sdk-dataartsstudio module added ~2 MB of
+    // SDK core: DataArts only needs its AKSKSigner (AK/SK request signing); the DLF job-lifecycle APIs
+    // are called directly via OkHttp. The full huaweicloud-sdk-dataartsstudio module added ~3.4 MB (compressed) of
     // unused generated clients, so depend on the core directly (version managed by the BOM).
     implementation("com.huaweicloud.sdk:huaweicloud-sdk-core") {
         exclude group: "org.slf4j"
@@ -342,7 +342,7 @@ shadowJar {
     exclude 'net/jpountz/util/darwin/**', 'net/jpountz/util/windows/**', 'net/jpountz/util/linux/i386/**',
         'net/jpountz/util/linux/ppc64le/**', 'net/jpountz/util/linux/riscv64/**', 'net/jpountz/util/linux/s390x/**'
 
-    // netty natives (rocketmq-client -> netty-all) and grpc-netty-shaded tcnative: keep Linux x86_64/aarch64.
+    // netty natives (rocketmq-client -> netty-all): keep Linux x86_64/aarch64 (grpc-netty-shaded is excluded entirely above).
     exclude 'META-INF/native/*.dll', 'META-INF/native/*.jnilib', 'META-INF/native/*riscv64*',
         'META-INF/native/*windows*', 'META-INF/native/*osx*', 'META-INF/native/*macos*'
 
