@@ -110,6 +110,12 @@ dependencies {
         // the vulnerable SocketReceiver. The client only uses the slf4j bridge, which falls back to a NOP logger.
         exclude group: "io.github.aliyunmq", module: "rocketmq-logback-classic"
         exclude group: "org.rocksdb", module: "rocksdbjni"
+        // Only used by the gRPC proxy and broker metrics, never by the remoting-based producer/consumer (~16 MB).
+        exclude group: "io.grpc", module: "grpc-netty-shaded"
+        exclude group: "io.opentelemetry", module: "opentelemetry-exporter-logging"
+        exclude group: "io.opentelemetry", module: "opentelemetry-exporter-logging-otlp"
+        exclude group: "io.opentelemetry", module: "opentelemetry-exporter-otlp"
+        exclude group: "io.opentelemetry", module: "opentelemetry-exporter-prometheus"
     }
 
     // Huawei Cloud Java SDK v3 — modular SDK for IAM and other Huawei Cloud services.
@@ -118,10 +124,8 @@ dependencies {
     implementation("com.huaweicloud.sdk:huaweicloud-sdk-iam") {
         exclude group: "org.slf4j"
     }
-    // DataArts Studio SDK — pulled in for the SDK core's AKSKSigner (AK/SK request signing).
-    // The V1 DLF job-lifecycle APIs are called directly via JDK HttpClient; this SDK provides
-    // the signing layer without requiring hand-rolled HMAC-SHA256 logic.
-    implementation("com.huaweicloud.sdk:huaweicloud-sdk-dataartsstudio") {
+    // SDK core: DataArts only needs its AKSKSigner, not the full huaweicloud-sdk-dataartsstudio module (~3.4 MB).
+    implementation("com.huaweicloud.sdk:huaweicloud-sdk-core") {
         exclude group: "org.slf4j"
     }
 
@@ -306,6 +310,38 @@ jar {
 shadowJar {
     archiveClassifier.set(null)
     mergeServiceFiles()
+
+    // Size trimming: keep natives for Linux x86_64/aarch64, plus macOS aarch64 where there is no pure-Java fallback.
+
+    // zstd-jni (kafka-clients): keep linux/amd64, linux/aarch64 and darwin/aarch64.
+    exclude 'aix/**', 'win/**', 'freebsd/**', 'darwin/x86_64/**'
+    exclude 'linux/riscv64/**', 'linux/ppc64/**', 'linux/ppc64le/**', 'linux/s390x/**',
+        'linux/i386/**', 'linux/arm/**', 'linux/mips64/**', 'linux/loongarch64/**'
+
+    // snappy-java: keep Linux x86_64, x86_64-musl and aarch64, and Mac aarch64.
+    exclude 'org/xerial/snappy/native/Windows/**', 'org/xerial/snappy/native/Mac/x86/**',
+        'org/xerial/snappy/native/Mac/x86_64/**',
+        'org/xerial/snappy/native/AIX/**', 'org/xerial/snappy/native/FreeBSD/**',
+        'org/xerial/snappy/native/SunOS/**'
+    exclude 'org/xerial/snappy/native/Linux/android-*/**', 'org/xerial/snappy/native/Linux/arm/**',
+        'org/xerial/snappy/native/Linux/armv6/**', 'org/xerial/snappy/native/Linux/armv7/**',
+        'org/xerial/snappy/native/Linux/loongarch64/**', 'org/xerial/snappy/native/Linux/ppc/**',
+        'org/xerial/snappy/native/Linux/ppc64/**', 'org/xerial/snappy/native/Linux/ppc64le/**',
+        'org/xerial/snappy/native/Linux/riscv64/**', 'org/xerial/snappy/native/Linux/s390x/**',
+        'org/xerial/snappy/native/Linux/x86/**'
+
+    // lz4-java: keep linux/amd64 and linux/aarch64 (it falls back to pure Java otherwise).
+    exclude 'net/jpountz/util/darwin/**', 'net/jpountz/util/windows/**', 'net/jpountz/util/linux/i386/**',
+        'net/jpountz/util/linux/ppc64le/**', 'net/jpountz/util/linux/riscv64/**', 'net/jpountz/util/linux/s390x/**'
+
+    // netty natives (rocketmq-client -> netty-all): keep Linux x86_64/aarch64 (grpc-netty-shaded is excluded entirely above).
+    exclude 'META-INF/native/*.dll', 'META-INF/native/*.jnilib', 'META-INF/native/*riscv64*'
+
+    // Unused netty transports: RocketMQ's client uses epoll/NIO only. QUIC, kqueue (BSD/macOS), the macOS DNS
+    // resolver and io_uring are never selected on Linux workers here.
+    exclude 'io/netty/handler/codec/quic/**', 'io/netty/channel/kqueue/**', 'io/netty/channel/uring/**',
+        'io/netty/resolver/dns/macos/**'
+    exclude 'META-INF/native/*quiche*', 'META-INF/native/*io_uring*'
 }
 
 /**********************************************************************************************************************\
