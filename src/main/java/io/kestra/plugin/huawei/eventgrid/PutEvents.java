@@ -37,6 +37,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -146,7 +147,7 @@ public class PutEvents extends AbstractEventGrid implements RunnableTask<PutEven
 
         var cloudEvents = new ArrayList<CloudEvents>(eventList.size());
         for (var i = 0; i < eventList.size(); i++) {
-            cloudEvents.add(toCloudEvent(runContext, eventList.get(i), i));
+            cloudEvents.add(toCloudEvent(eventList.get(i), i));
         }
 
         var client = client(runContext);
@@ -201,63 +202,50 @@ public class PutEvents extends AbstractEventGrid implements RunnableTask<PutEven
             .build();
     }
 
-    // The event maps arrive from Data un-rendered (see readEvents), so every field is rendered here exactly once.
-    // Rendering must NOT happen a second time anywhere downstream: a value that a first render resolves to another
-    // Pebble expression (e.g. an input whose value is literally `{{ secret('X') }}`) would otherwise be evaluated,
-    // leaking the resolved value into the published event.
+    // Events arrive from Data already rendered when written in the flow, and as text when read from storage
     @SuppressWarnings("unchecked")
-    private static CloudEvents toCloudEvent(RunContext runContext, Map<String, Object> event, int index) {
-        try {
-            var rId = renderScalar(runContext, event.get("id"));
-            var rSource = renderScalar(runContext, event.get("source"));
-            if (rSource == null || rSource.isBlank()) {
-                throw new IllegalArgumentException("events[" + index + "].source is required");
-            }
-            var rType = renderScalar(runContext, event.get("type"));
-            if (rType == null || rType.isBlank()) {
-                throw new IllegalArgumentException("events[" + index + "].type is required");
-            }
-            var rSpecversion = renderScalar(runContext, event.get("specversion"));
-            var rSubject = renderScalar(runContext, event.get("subject"));
-            var rTime = renderScalar(runContext, event.get("time"));
-            var rDatacontenttype = renderScalar(runContext, event.get("datacontenttype"));
-            var rDataschema = renderScalar(runContext, event.get("dataschema"));
-
-            Map<String, Object> rData = null;
-            if (event.get("data") instanceof Map<?, ?> dataMap) {
-                rData = runContext.render((Map<String, Object>) dataMap);
-            }
-
-            var cloudEvent = new CloudEvents()
-                .withId(rId != null && !rId.isBlank() ? rId : UUID.randomUUID().toString())
-                .withSource(rSource)
-                .withType(rType)
-                .withSpecversion(rSpecversion != null && !rSpecversion.isBlank() ? rSpecversion : "1.0")
-                .withTime(rTime != null && !rTime.isBlank() ? rTime : Instant.now().toString());
-            if (rData != null && !rData.isEmpty()) {
-                cloudEvent.withData(rData);
-            }
-            if (rSubject != null) {
-                cloudEvent.withSubject(rSubject);
-            }
-            if (rDatacontenttype != null) {
-                cloudEvent.withDatacontenttype(rDatacontenttype);
-            } else if (rData != null && !rData.isEmpty()) {
-                cloudEvent.withDatacontenttype("application/json");
-            }
-            if (rDataschema != null) {
-                cloudEvent.withDataschema(rDataschema);
-            }
-            return cloudEvent;
-        } catch (IllegalArgumentException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IllegalArgumentException("Invalid event at index " + index + ": " + e.getMessage(), e);
+    private static CloudEvents toCloudEvent(Map<String, Object> event, int index) {
+        var id = Objects.toString(event.get("id"), null);
+        var source = Objects.toString(event.get("source"), null);
+        if (source == null || source.isBlank()) {
+            throw new IllegalArgumentException("events[" + index + "].source is required");
         }
-    }
+        var type = Objects.toString(event.get("type"), null);
+        if (type == null || type.isBlank()) {
+            throw new IllegalArgumentException("events[" + index + "].type is required");
+        }
+        var specversion = Objects.toString(event.get("specversion"), null);
+        var subject = Objects.toString(event.get("subject"), null);
+        var time = Objects.toString(event.get("time"), null);
+        var datacontenttype = Objects.toString(event.get("datacontenttype"), null);
+        var dataschema = Objects.toString(event.get("dataschema"), null);
 
-    private static String renderScalar(RunContext runContext, Object value) throws Exception {
-        return value == null ? null : runContext.render(value.toString());
+        Map<String, Object> data = null;
+        if (event.get("data") instanceof Map<?, ?> dataMap) {
+            data = (Map<String, Object>) dataMap;
+        }
+
+        var cloudEvent = new CloudEvents()
+            .withId(id != null && !id.isBlank() ? id : UUID.randomUUID().toString())
+            .withSource(source)
+            .withType(type)
+            .withSpecversion(specversion != null && !specversion.isBlank() ? specversion : "1.0")
+            .withTime(time != null && !time.isBlank() ? time : Instant.now().toString());
+        if (data != null && !data.isEmpty()) {
+            cloudEvent.withData(data);
+        }
+        if (subject != null) {
+            cloudEvent.withSubject(subject);
+        }
+        if (datacontenttype != null) {
+            cloudEvent.withDatacontenttype(datacontenttype);
+        } else if (data != null && !data.isEmpty()) {
+            cloudEvent.withDatacontenttype("application/json");
+        }
+        if (dataschema != null) {
+            cloudEvent.withDataschema(dataschema);
+        }
+        return cloudEvent;
     }
 
     private static File writeResults(RunContext runContext, int eventCount, List<PutEventsRespEvents> responseEvents) throws Exception {
@@ -302,12 +290,7 @@ public class PutEvents extends AbstractEventGrid implements RunnableTask<PutEven
     }
 
     private static List<Map<String, Object>> readEvents(RunContext runContext, Object events) throws Exception {
-        // Normalize a single inline event (a Map) into a one-element list so Data takes its list branch, which
-        // returns the raw maps un-rendered — a single inline Map would otherwise be pre-rendered by Data, and the
-        // per-field render in toCloudEvent would then be a second render. All shapes (inline list, storage URI,
-        // JSON string) thus reach toCloudEvent un-rendered, keeping rendering to exactly one pass.
-        var normalized = events instanceof Map ? List.of(events) : events;
-        return Data.from(normalized)
+        return Data.from(events)
             .read(runContext)
             .collectList()
             .block();
