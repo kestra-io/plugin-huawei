@@ -21,6 +21,7 @@ import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -176,7 +177,44 @@ class PutEventsTest {
     }
 
     @Test
-    void putEvents_inlineExpression_renderedExactlyOnce_notReevaluated() throws Exception {
+    void putEvents_inlineListExpression_renderedOnce() throws Exception {
+        assertExpressionRenderedOnce(List.of(event("{{ dynamicValue }}")), Map.of("dynamicValue", "{{ 7 * 7 }}"));
+    }
+
+    @Test
+    void putEvents_inlineMapExpression_renderedOnce() throws Exception {
+        assertExpressionRenderedOnce(event("{{ dynamicValue }}"), Map.of("dynamicValue", "{{ 7 * 7 }}"));
+    }
+
+    @Test
+    void putEvents_jsonStringExpression_renderedOnce() throws Exception {
+        var events = new ObjectMapper().writeValueAsString(List.of(event("{{ dynamicValue }}")));
+
+        assertExpressionRenderedOnce(events, Map.of("dynamicValue", "{{ 7 * 7 }}"));
+    }
+
+    @Test
+    void putEvents_fromStorageUri_keepsExpressionsAsText() throws Exception {
+        var runContext = runContextFactory.of(Collections.emptyMap());
+        var tempFile = runContext.workingDir().createTempFile(".ion").toFile();
+        try (var stream = new FileOutputStream(tempFile)) {
+            FileSerde.write(stream, event("{{ 7 * 7 }}"));
+        }
+
+        assertExpressionRenderedOnce(runContext.storage().putFile(tempFile).toString(), Map.of());
+    }
+
+    // Data returns lists of Map.of() unrendered, real flows produce LinkedHashMap
+    private static Map<String, Object> event(String value) {
+        var event = new LinkedHashMap<String, Object>();
+        event.put("source", value);
+        event.put("type", "t");
+        event.put("subject", value);
+        event.put("data", new LinkedHashMap<>(Map.of("value", value)));
+        return event;
+    }
+
+    private void assertExpressionRenderedOnce(Object events, Map<String, Object> variables) throws Exception {
         wireMock.stubFor(post(urlMatching(".*" + putEventsPath()))
             .willReturn(aResponse()
                 .withStatus(200)
@@ -185,21 +223,14 @@ class PutEventsTest {
                     {"failed_count": 0, "events": [{"event_id": "evt-1"}]}
                     """)));
 
-        // `dynamicSource` resolves to a string that itself looks like a Pebble expression. Rendering the event
-        // field exactly once must substitute it verbatim (`{{ 1 + 1 }}`); a second render would evaluate that to
-        // `2`. With a real secret in place of `1 + 1`, a double render would publish the resolved secret — this is
-        // the regression the Data-migration double-render introduced.
-        var runContext = runContextFactory.of(Map.of("dynamicSource", "{{ 1 + 1 }}"));
-        var task = baseTask()
-            .events(List.of(Map.of("source", "{{ dynamicSource }}", "type", "t")))
-            .build();
-
-        task.run(runContext);
+        baseTask().events(events).build().run(runContextFactory.of(variables));
 
         var requests = wireMock.findAll(postRequestedFor(urlMatching(".*" + putEventsPath())));
         assertThat(requests, hasSize(1));
-        var event = new ObjectMapper().readTree(requests.getFirst().getBodyAsString()).get("events").get(0);
-        assertThat(event.get("source").asText(), equalTo("{{ 1 + 1 }}"));
+        var sent = new ObjectMapper().readTree(requests.getFirst().getBodyAsString()).get("events").get(0);
+        assertThat(sent.get("source").asText(), equalTo("{{ 7 * 7 }}"));
+        assertThat(sent.get("subject").asText(), equalTo("{{ 7 * 7 }}"));
+        assertThat(sent.get("data").get("value").asText(), equalTo("{{ 7 * 7 }}"));
     }
 
     @Test
